@@ -18,8 +18,9 @@ struct Part {
     PartRole role = PartRole::Extra;
     std::string glb;  // relative to the out folder
     std::shared_ptr<GltfModel> model;
-    std::vector<XMFLOAT4X4> local, world;
-    std::vector<char> hidden;  // per primitive
+    std::vector<XMFLOAT4X4> local, world;  // world without the body scale
+    std::vector<DirectX::XMFLOAT3> scale;           // accumulated body scale per node, in the bone's own axes
+    std::vector<char> hidden;              // per primitive
 };
 
 struct LoadedBank {
@@ -76,8 +77,7 @@ public:
 private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
                     const std::vector<XMFLOAT4X4>& rest_world);
-    void apply_body_scale(Part& part) const;
-    void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool strip_physics);
+    void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool body_scale);
 
     std::vector<Part> parts_;
     std::map<std::string, DirectX::XMFLOAT3> body_scale_;  // by bone name

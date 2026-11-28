@@ -85,19 +85,6 @@ bool physics_bone(const std::string& name) {
     return name.rfind("OPT_ywrk_", 0) == 0 && !ends_with(name, "00");
 }
 
-// keeps position and orientation, drops scale and shear (rows are the axes: v * M)
-XMFLOAT4X4 orthonormal(const XMFLOAT4X4& m) {
-    XMVECTOR x = XMVector3Normalize(XMVectorSet(m._11, m._12, m._13, 0));
-    XMVECTOR y = XMVectorSet(m._21, m._22, m._23, 0);
-    XMVECTOR z = XMVector3Normalize(XMVector3Cross(x, y));
-    y = XMVector3Cross(z, x);
-    XMFLOAT4X4 out = m;
-    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._11), x);
-    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._21), y);
-    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._31), z);
-    return out;
-}
-
 }  // namespace
 
 Part* Character::part(PartRole role) {
@@ -187,16 +174,6 @@ void Character::set_body_scale(const std::map<int, std::array<float, 3>>& rows) 
     }
 }
 
-void Character::apply_body_scale(Part& part) const {
-    if (!use_body_scale)
-        return;
-    for (auto& [name, s] : body_scale_) {
-        int node = part.model->find_node(name);
-        if (node >= 0)  // in the bone's own space: it scales the bone and carries down to its children
-            part.local[node] = store(XMMatrixScaling(s.x, s.y, s.z) * load(part.local[node]));
-    }
-}
-
 void Character::apply_bank(Part& part, const LoadedBank& loaded, size_t clip_index, float frame,
                            const std::vector<XMFLOAT4X4>& rest_world) {
     const MotionBank& bank = loaded.file->banks[loaded.bank];
@@ -225,10 +202,15 @@ void Character::apply_bank(Part& part, const LoadedBank& loaded, size_t clip_ind
     }
 }
 
+// The game's body scale (checked on the misaki capture palettes): a bone's scale is its own chr_data scale
+// times its parent's, per axis; the skin matrix scales in the bone's bind axes before the unscaled pose,
+// and the parent's scale only shortens the child's offset. Chaining scaled locals instead would shear the
+// neck ring of the body against the face as soon as the neck turns.
 void Character::forward(Part& part, const std::vector<int>& root_override, const Part* source,
-                        bool strip_physics) {
+                        bool body_scale) {
     const auto& nodes = part.model->nodes;
     part.world.resize(nodes.size());
+    part.scale.assign(nodes.size(), XMFLOAT3(1, 1, 1));
     std::vector<int> stack;
     for (size_t i = 0; i < nodes.size(); ++i)
         if (nodes[i].parent < 0)
@@ -237,14 +219,24 @@ void Character::forward(Part& part, const std::vector<int>& root_override, const
         int i = stack.back();
         stack.pop_back();
         const ModelNode& n = nodes[i];
-        if (n.parent < 0)
+        if (n.parent < 0) {
             // faces and hair hang on the costume's bone without its body scale (unit scale in the capture)
-            part.world[i] = source && root_override[i] >= 0 ? orthonormal(source->world[root_override[i]])
-                                                            : part.local[i];
-        else
-            part.world[i] = store(load(part.local[i]) * load(part.world[n.parent]));
-        if (strip_physics && physics_bone(n.name))
-            part.world[i] = orthonormal(part.world[i]);
+            part.world[i] = source && root_override[i] >= 0 ? source->world[root_override[i]] : part.local[i];
+        } else {
+            XMFLOAT4X4 local = part.local[i];
+            const XMFLOAT3& ps = part.scale[n.parent];
+            local._41 *= ps.x;
+            local._42 *= ps.y;
+            local._43 *= ps.z;
+            part.world[i] = store(load(local) * load(part.world[n.parent]));
+        }
+        if (body_scale && !physics_bone(n.name)) {
+            XMFLOAT3 s = n.parent < 0 ? XMFLOAT3(1, 1, 1) : part.scale[n.parent];
+            auto it = body_scale_.find(n.name);
+            if (it != body_scale_.end())
+                s = XMFLOAT3(s.x * it->second.x, s.y * it->second.y, s.z * it->second.z);
+            part.scale[i] = s;
+        }
         for (int c : n.children)
             stack.push_back(c);
     }
@@ -258,19 +250,15 @@ void Character::pose(size_t clip, float frame, bool animate) {
             p.local[i] = p.model->nodes[i].local;
     }
     if (costume) {
-        bool strip = use_body_scale && !body_scale_.empty();
+        bool scaled = use_body_scale && !body_scale_.empty();
         if (animate) {
-            apply_body_scale(*costume);
-            forward(*costume, {}, nullptr, strip);
+            forward(*costume, {}, nullptr, scaled);
             std::vector<XMFLOAT4X4> rest = costume->world;
-            for (size_t i = 0; i < costume->model->nodes.size(); ++i)
-                costume->local[i] = costume->model->nodes[i].local;
             for (auto& b : banks_)
                 if (b.kind != BankKind::Face)
                     apply_bank(*costume, b, clip, frame, rest);
         }
-        apply_body_scale(*costume);
-        forward(*costume, {}, nullptr, strip);
+        forward(*costume, {}, nullptr, scaled);
     }
     for (auto& p : parts_) {
         if (&p == costume)
@@ -315,8 +303,12 @@ void Character::collect(const XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, s
                 if (skin_offset[prim.skin] < 0) {
                     skin_offset[prim.skin] = int(joints.size());
                     const ModelSkin& skin = model.skins[prim.skin];
-                    for (size_t j = 0; j < skin.joints.size(); ++j)
-                        joints.push_back(store(load(skin.inverse_bind[j]) * load(p.world[skin.joints[j]])));
+                    for (size_t j = 0; j < skin.joints.size(); ++j) {
+                        int node = skin.joints[j];
+                        const XMFLOAT3& s = p.scale[node];
+                        joints.push_back(store(load(skin.inverse_bind[j]) * XMMatrixScaling(s.x, s.y, s.z) *
+                                               load(p.world[node])));
+                    }
                 }
                 offset = uint32_t(skin_offset[prim.skin]);
             } else {
