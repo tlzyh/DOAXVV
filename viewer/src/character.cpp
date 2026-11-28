@@ -89,6 +89,14 @@ bool physics_bone(const std::string& name) {
 
 }  // namespace
 
+void show_variant(Part& part, int index) {
+    part.variant = index;
+    for (size_t p = 0; p < part.model->primitives.size(); ++p)
+        for (int v = 0; v < int(part.variants.size()); ++v)
+            if (part.model->primitives[p].mesh == part.variants[v])
+                part.hidden[p] = v != index;
+}
+
 Part* Character::part(PartRole role) {
     for (auto& p : parts_)
         if (p.role == role)
@@ -122,6 +130,19 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
                          (role == PartRole::Face && prim.material >= 0 &&
                           model->materials[prim.material].textures.empty());
     }
+    // costumes with WGT_A / WGT_B (... WGT_F) carry several looks of the same pieces (KAS_KAS_bi_02_a: blue
+    // with gloves, black with bare arms); the game picks one, the TMC has no flag for which
+    for (int m = 0; m < int(model->mesh_names.size()); ++m) {
+        const std::string& name = model->mesh_names[m];
+        if (name.size() == 5 && name.compare(0, 4, "WGT_") == 0 && name[4] >= 'A' && name[4] <= 'Z')
+            part.variants.push_back(m);
+    }
+    std::sort(part.variants.begin(), part.variants.end(),
+              [&](int a, int b) { return model->mesh_names[a] < model->mesh_names[b]; });
+    if (part.variants.size() > 1)
+        show_variant(part, 0);
+    else
+        part.variants.clear();
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;

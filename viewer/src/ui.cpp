@@ -363,6 +363,18 @@ void model_panel(AppState& app) {
     ImGui::Text("节点 %d  蒙皮 %d  图元 %d  材质 %d  贴图 %d", int(model.nodes.size()), int(model.skins.size()),
                 int(model.primitives.size()), int(model.materials.size()), int(model.images.size()));
 
+    if (!part.variants.empty()) {
+        const std::string& current = model.mesh_names[part.variants[part.variant]];
+        if (ImGui::BeginCombo("款式", current.c_str())) {
+            for (int v = 0; v < int(part.variants.size()); ++v)
+                if (ImGui::Selectable(model.mesh_names[part.variants[v]].c_str(), v == part.variant))
+                    show_variant(part, v);
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("同一套服装的几种样子，游戏只显示其中一种");
+    }
+
     if (ImGui::CollapsingHeader("网格", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (int m = 0; m < int(model.mesh_names.size()); ++m) {
             bool visible = false, any = false;

@@ -21,7 +21,11 @@ struct Part {
     std::vector<XMFLOAT4X4> local, world;  // world without the body scale
     std::vector<DirectX::XMFLOAT3> scale;           // accumulated body scale per node, in the bone's own axes
     std::vector<char> hidden;              // per primitive
+    std::vector<int> variants;             // meshes WGT_A, WGT_B, ...: alternative looks, one shown at a time
+    int variant = 0;
 };
+
+void show_variant(Part& part, int index);
 
 struct LoadedBank {
     std::string hash;
