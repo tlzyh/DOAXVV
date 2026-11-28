@@ -268,7 +268,7 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
             if (&mat == highlight)
                 c.flags |= GameHighlight;
             for (int s = 0; s < 4; ++s) {
-                const TextureRef* ref = mat.slot(s);
+                const TextureRef* ref = mat.slot(item.material->slot_map[s]);
                 const Texture* tex = ref ? model.texture(ref->image, renderer) : nullptr;
                 c.uv_set[s] = ref ? uint32_t(ref->uv) : 0;
                 if (!tex)

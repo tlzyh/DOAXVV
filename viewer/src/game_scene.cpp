@@ -175,6 +175,40 @@ std::string role_prefix(PartRole role) {
     }
 }
 
+// also counts slots whose texture was not exported
+bool has_slot(const ModelMaterial& m, int slot) {
+    return std::any_of(m.textures.begin(), m.textures.end(), [&](const TextureRef& t) { return t.slot == slot; });
+}
+
+int slot_texture(const ModelMaterial& m, int slot) {
+    for (auto& t : m.textures)
+        if (t.slot == slot)
+            return t.tmcl_texture;
+    return -1;
+}
+
+bool on_mesh(const GltfModel& model, const ModelMaterial& m, const char* prefix, bool anywhere) {
+    for (int mesh : m.meshes) {
+        size_t at = model.mesh_names[size_t(mesh)].find(prefix);
+        if (anywhere ? at != std::string::npos : at == 0)
+            return true;
+    }
+    return false;
+}
+
+// The skin shader has four slots (color, sweat mask, 3D normal map, detail); the body skin is the one
+// of WGT_body*. Costumes without such a material keep their skin on another mesh. Material names say
+// nothing: mtl0_0 is a swimsuit part in many costumes.
+bool costume_skin(const GltfModel& model, int index) {
+    auto body_skin = [&](const ModelMaterial& m) { return has_slot(m, 3) && on_mesh(model, m, "WGT_body", false); };
+    const ModelMaterial& m = model.materials[size_t(index)];
+    if (!has_slot(m, 3))
+        return false;
+    return body_skin(m) || std::none_of(model.materials.begin(), model.materials.end(), body_skin);
+}
+
+bool face_paint(const GltfModel& model, const ModelMaterial& m) { return on_mesh(model, m, "face_paint", true); }
+
 void set_id(GameDrawConstants& c, int id) {
     c.id_fresnel.x = float(id & 255) / 255.0f;
     c.id_fresnel.y = float((id >> 8) & 255) / 255.0f;
@@ -254,6 +288,7 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
 
     captured_.clear();
     cache_.clear();
+    face_refs_.clear();
     for (auto& [glb, mats] : s["materials"].fields)
         for (auto& [name, m] : mats.fields)
             captured_[glb][name] = parse_material(m);
@@ -350,6 +385,52 @@ GameMaterial GameScene::parse_material(const Json& m) const {
     return out;
 }
 
+// Faces share one layout, but their material numbers differ (mis mtl0_0 is a blended overlay, kas
+// mtl0_0 the face skin), so a captured face's material is matched by its textures: same slot count,
+// then the same TMCL texture in slot 0 if there is one, then the same position among those.
+const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial& mat, std::string& from) {
+    const GltfModel& model = *part.model;
+    if (mat.textures.empty() || face_paint(model, mat))
+        return nullptr;
+    fs::path rel(reinterpret_cast<const char8_t*>(part.glb.c_str())), root = model.path;
+    for (auto n = std::distance(rel.begin(), rel.end()); n > 0; --n)
+        root = root.parent_path();  // the out folder
+    for (auto& [glb, mats] : captured_) {
+        if (glb.rfind(role_prefix(PartRole::Face), 0) != 0)
+            continue;
+        auto ref_it = face_refs_.find(glb);
+        if (ref_it == face_refs_.end()) {
+            std::string error;
+            ref_it = face_refs_.emplace(glb, GltfModel()).first;
+            ref_it->second.load_materials(root / fs::path(reinterpret_cast<const char8_t*>(glb.c_str())), error);
+        }
+        const GltfModel& ref = ref_it->second;
+        for (bool by_texture : {true, false}) {
+            auto same = [&](const ModelMaterial& m) {
+                return m.textures.size() == mat.textures.size() &&
+                       (!by_texture || slot_texture(m, 0) == slot_texture(mat, 0));
+            };
+            int rank = 0;
+            for (auto& m : model.materials) {
+                if (&m == &mat)
+                    break;
+                if (same(m) && !face_paint(model, m))
+                    ++rank;
+            }
+            std::vector<const ModelMaterial*> candidates;
+            for (auto& m : ref.materials)
+                if (same(m) && !face_paint(ref, m) && mats.count(m.name))
+                    candidates.push_back(&m);
+            if (!candidates.empty()) {
+                const ModelMaterial* pick = candidates[std::min(size_t(rank), candidates.size() - 1)];
+                from = glb + " " + pick->name;
+                return &mats.at(pick->name);
+            }
+        }
+    }
+    return nullptr;
+}
+
 GameMaterial& GameScene::material(const Part& part, int material_index) {
     const ModelMaterial& mat = part.model->materials[size_t(material_index)];
     std::string key = part.glb + "|" + mat.name;
@@ -365,23 +446,23 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
         }
         out.hidden = true;
     }
-    // faces share one material layout, so another captured face is the best guess
-    std::string prefix = role_prefix(part.role);
-    if (part.role == PartRole::Face)
-        for (auto& [other, mats] : captured_)
-            if (other.rfind(prefix, 0) == 0 && mats.count(mat.name)) {
-                out = mats.at(mat.name);
-                out.captured = false;
-                out.source = "推测：抓帧里另一张脸的同名材质 (" + other + ")";
-                return out;
-            }
+    if (part.role == PartRole::Face) {
+        std::string from;
+        if (const GameMaterial* face = match_face(part, mat, from)) {
+            out = *face;
+            out.captured = false;
+            out.source = "推测：抓帧里另一张脸的对应材质 (" + from + ")";
+            return out;
+        }
+    }
     GameFamily family = GameFamily::Cloth;
     bool blend = mat.alpha_mode == 2;
     if (part.role == PartRole::Hair)
         family = GameFamily::Hair;
     else if (blend)
         family = GameFamily::Pbs;
-    else if (part.role == PartRole::Costume && mat.name == "mtl0_0")
+    else if ((part.role == PartRole::Costume && costume_skin(*part.model, material_index)) ||
+             (part.role == PartRole::Face && has_slot(mat, 3)))
         family = GameFamily::Skin;
     else if (!mat.slot(1) || !mat.slot(2))
         family = GameFamily::ClothFlat;
@@ -401,11 +482,23 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
     m.hidden = hidden;
     m.captured = false;
     m.source = std::string("推测：") + family_name(family) + "，模板 " + t.source;
+    // four-slot hair (color, second color, normal, parameter map) has the normal map one slot later
+    if (family == GameFamily::Hair && has_slot(source, 3)) {
+        int map[4] = {0, 2, 3, 1};
+        std::copy(std::begin(map), std::end(map), m.slot_map);
+    }
     for (auto& p : m.passes) {
-        if (!source.slot(1))
+        if (!source.slot(m.slot_map[1]))
             p.constants.flags &= ~uint32_t(GameNormalMap | GameReflectionMap);
-        if (!source.slot(2))
+        if (!source.slot(m.slot_map[2]))
             p.constants.flags &= ~uint32_t(GameSpecMap);
+        // the template's opaque pass draws whole cards (a solid inner layer of the captured hair);
+        // which materials get one is not known, so masked ones cut at the glb alpha cutoff with the
+        // shader's sharpened alpha test (gHDRRate.x would cut too, but it also weights the glow)
+        if (family == GameFamily::Hair && !p.blend && source.alpha_mode == 1) {
+            p.constants.material_param.z = 1;
+            p.constants.material_param.w = source.alpha_cutoff;
+        }
     }
     m.original = m.passes;
     m.original_pbs = m.pbs;

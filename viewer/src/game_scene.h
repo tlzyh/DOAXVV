@@ -93,6 +93,7 @@ struct GameMaterial {
     int pbs = -1;  // index into GameScene::pbs; -1: forward constants of the capture
     bool captured = false;
     bool hidden = false;  // the glb is in the capture but this material was not drawn there
+    int slot_map[4] = {0, 1, 2, 3};  // glb texture slot read by shader slot t0..t3
     std::string source;  // where the setup came from, shown in the UI
 };
 
@@ -127,6 +128,7 @@ public:
 private:
     GameMaterial parse_material(const Json& m) const;
     GamePass parse_pass(const Json& p, GameFamily family, uint32_t flags) const;
+    const GameMaterial* match_face(const Part& part, const ModelMaterial& mat, std::string& from);
 
     bool loaded_ = false;
     float tone_curve_[256]{};
@@ -136,4 +138,5 @@ private:
     GameMaterial templates_[int(GameFamily::Count)];
     GameMaterial hair_blended_;  // hair template without the opaque pass
     std::map<std::string, GameMaterial> cache_;  // glb|material
+    std::map<std::string, GltfModel> face_refs_;  // materials of the captured faces, read on first use
 };

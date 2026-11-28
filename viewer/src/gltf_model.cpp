@@ -61,6 +61,68 @@ int GltfModel::find_node(const std::string& name) const {
     return it == node_by_name_.end() ? -1 : it->second;
 }
 
+void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::path& base) {
+    for (size_t i = 0; i < data->images_count; ++i) {
+        const cgltf_image& img = data->images[i];
+        ModelImage image;
+        if (img.uri)
+            image.path = base / std::filesystem::path(reinterpret_cast<const char8_t*>(img.uri));
+        image.tmcl_texture = Json::parse(img.extras.data)["tmcl_texture"].as_int(-1);
+        images.push_back(std::move(image));
+    }
+    std::map<int, int> image_of_tmcl;
+    for (size_t i = 0; i < images.size(); ++i)
+        if (images[i].tmcl_texture >= 0)
+            image_of_tmcl[images[i].tmcl_texture] = int(i);
+
+    for (size_t i = 0; i < data->materials_count; ++i) {
+        const cgltf_material& m = data->materials[i];
+        ModelMaterial material;
+        material.name = m.name ? m.name : "";
+        material.alpha_mode = m.alpha_mode == cgltf_alpha_mode_mask ? 1 : m.alpha_mode == cgltf_alpha_mode_blend ? 2 : 0;
+        material.alpha_cutoff = m.alpha_cutoff;
+        Json extras = Json::parse(m.extras.data);
+        material.tmc_material = extras["tmc_material"].as_int(-1);
+        for (auto& t : extras["textures"].items) {
+            TextureRef ref{t["slot"].as_int(), t["uv"].as_int(), t["texture"].as_int()};
+            auto it = image_of_tmcl.find(ref.tmcl_texture);
+            ref.image = it == image_of_tmcl.end() ? -1 : it->second;
+            material.textures.push_back(ref);
+        }
+        for (auto& row : extras["mtrcol"].items) {
+            std::vector<float> values;
+            for (auto& v : row.items)
+                values.push_back(v.as_float());
+            material.mtrcol.push_back(std::move(values));
+        }
+        materials.push_back(std::move(material));
+    }
+
+    for (size_t i = 0; i < data->meshes_count; ++i) {
+        const cgltf_mesh& mesh = data->meshes[i];
+        mesh_names.push_back(mesh.name ? mesh.name : "");
+        for (size_t p = 0; p < mesh.primitives_count; ++p) {
+            int m = index_of(mesh.primitives[p].material, data->materials);
+            if (m >= 0)
+                materials[size_t(m)].meshes.push_back(int(i));
+        }
+    }
+}
+
+bool GltfModel::load_materials(const std::filesystem::path& file, std::string& error) {
+    path = file;
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    std::string utf8 = file.string();
+    if (cgltf_parse_file(&options, utf8.c_str(), &data) != cgltf_result_success) {
+        error = "cannot parse " + utf8;
+        return false;
+    }
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, cgltf_free);
+    read_materials(data, file.parent_path());
+    return true;
+}
+
 bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std::string& error) {
     path = file;
     cgltf_options options{};
@@ -104,45 +166,7 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
         skins.push_back(std::move(skin));
     }
 
-    auto base = file.parent_path();
-    for (size_t i = 0; i < data->images_count; ++i) {
-        const cgltf_image& img = data->images[i];
-        ModelImage image;
-        if (img.uri)
-            image.path = base / std::filesystem::path(reinterpret_cast<const char8_t*>(img.uri));
-        image.tmcl_texture = Json::parse(img.extras.data)["tmcl_texture"].as_int(-1);
-        images.push_back(std::move(image));
-    }
-    std::map<int, int> image_of_tmcl;
-    for (size_t i = 0; i < images.size(); ++i)
-        if (images[i].tmcl_texture >= 0)
-            image_of_tmcl[images[i].tmcl_texture] = int(i);
-
-    for (size_t i = 0; i < data->materials_count; ++i) {
-        const cgltf_material& m = data->materials[i];
-        ModelMaterial material;
-        material.name = m.name ? m.name : "";
-        material.alpha_mode = m.alpha_mode == cgltf_alpha_mode_mask ? 1 : m.alpha_mode == cgltf_alpha_mode_blend ? 2 : 0;
-        material.alpha_cutoff = m.alpha_cutoff;
-        Json extras = Json::parse(m.extras.data);
-        material.tmc_material = extras["tmc_material"].as_int(-1);
-        for (auto& t : extras["textures"].items) {
-            TextureRef ref{t["slot"].as_int(), t["uv"].as_int(), t["texture"].as_int()};
-            auto it = image_of_tmcl.find(ref.tmcl_texture);
-            ref.image = it == image_of_tmcl.end() ? -1 : it->second;
-            material.textures.push_back(ref);
-        }
-        for (auto& row : extras["mtrcol"].items) {
-            std::vector<float> values;
-            for (auto& v : row.items)
-                values.push_back(v.as_float());
-            material.mtrcol.push_back(std::move(values));
-        }
-        materials.push_back(std::move(material));
-    }
-
-    for (size_t i = 0; i < data->meshes_count; ++i)
-        mesh_names.push_back(data->meshes[i].name ? data->meshes[i].name : "");
+    read_materials(data, file.parent_path());
 
     std::fill(bounds_min, bounds_min + 3, FLT_MAX);
     std::fill(bounds_max, bounds_max + 3, -FLT_MAX);

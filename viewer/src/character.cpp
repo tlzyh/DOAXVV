@@ -1,6 +1,7 @@
 #include "character.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -53,11 +54,12 @@ float leg_ratio(const GltfModel& model, const MotionBank& bank, const MotionClip
 }
 
 // meshes that are not plain color passes: shadow / depth proxies (zdmodel has no normals),
-// and those the game switches on by state: sweat overlays, torn clothing
-bool hidden_by_default(const std::string& mesh) {
-    return mesh.find("SHADOW") != std::string::npos || mesh.find("zdmodel") != std::string::npos ||
-           mesh.find("sweat") != std::string::npos ||
-           mesh.find("_z_break") != std::string::npos || ends_with(mesh, "_brk");
+// and those the game switches on by state: sweat overlays, face paint, torn clothing
+bool hidden_by_default(std::string mesh) {
+    std::transform(mesh.begin(), mesh.end(), mesh.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    return mesh.find("SHADOW") != std::string::npos || mesh.find("ZDMODEL") != std::string::npos ||
+           mesh.find("SWEAT") != std::string::npos || mesh.find("FACE_PAINT") != std::string::npos ||
+           mesh.find("_Z_BREAK") != std::string::npos || ends_with(mesh, "_BRK");
 }
 
 // chr_data scale body part numbers. Limbs use the right side's MOT number for both sides (checked on the
@@ -113,8 +115,13 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
     part.glb = glb;
     part.model = model;
     part.hidden.assign(model->primitives.size(), 0);
-    for (size_t i = 0; i < model->primitives.size(); ++i)
-        part.hidden[i] = hidden_by_default(model->mesh_names[model->primitives[i].mesh]);
+    // every face also has an untextured shadow proxy, not always named so (NYO_face_00 WGT_face1)
+    for (size_t i = 0; i < model->primitives.size(); ++i) {
+        const ModelPrimitive& prim = model->primitives[i];
+        part.hidden[i] = hidden_by_default(model->mesh_names[prim.mesh]) ||
+                         (role == PartRole::Face && prim.material >= 0 &&
+                          model->materials[prim.material].textures.empty());
+    }
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;

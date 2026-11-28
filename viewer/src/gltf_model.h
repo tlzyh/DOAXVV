@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+struct cgltf_data;
+
 struct ModelNode {
     std::string name;
     int parent = -1;
@@ -33,6 +35,7 @@ struct ModelMaterial {
     float alpha_cutoff = 0.5f;
     std::vector<TextureRef> textures;
     std::vector<std::vector<float>> mtrcol;  // raw MtrCol rows
+    std::vector<int> meshes;                 // meshes with a primitive of this material
 
     const TextureRef* slot(int number) const;
 };
@@ -61,6 +64,8 @@ struct ModelPrimitive {
 class GltfModel {
 public:
     bool load(const std::filesystem::path& path, Renderer& renderer, std::string& error);
+    // materials, images and mesh names only: no buffers, no GPU resources
+    bool load_materials(const std::filesystem::path& path, std::string& error);
     const Texture* texture(int image, Renderer& renderer);
     int find_node(const std::string& name) const;
 
@@ -74,5 +79,7 @@ public:
     float bounds_min[3] = {}, bounds_max[3] = {};
 
 private:
+    void read_materials(const cgltf_data* data, const std::filesystem::path& base);
+
     std::map<std::string, int> node_by_name_;
 };
