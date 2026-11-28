@@ -21,6 +21,9 @@ struct CharacterEntry {
     std::string code;
     std::string face_glb;
     std::string effect_glb;
+    // own body skin color texture (bodybase.csv) and its UV layout: "KAS" (KAS_/MAR_ costumes) or "HON"
+    std::string body_base;
+    std::string body_layout;
 };
 
 struct CostumeEntry {

@@ -90,6 +90,19 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
                               c_effect >= 0 ? r[c_effect] : ""});
     }
 
+    // optional: run tools\export_bodybase.py
+    CsvTable bases;
+    std::string base_error;
+    if (read_csv(catalog / "bodybase.csv", bases, base_error)) {
+        int b_row = bases.column("row"), b_layout = bases.column("layout"), b_png = bases.column("png");
+        for (auto& r : bases.rows)
+            for (auto& ch : characters)
+                if (b_row >= 0 && ch.row == to_int(r[b_row])) {
+                    ch.body_base = r[b_png];
+                    ch.body_layout = r[b_layout];
+                }
+    }
+
     // optional (tools\chr_data.py): id = (body part << 16) | character, then three float bit patterns
     CsvTable scales;
     std::string scale_error;

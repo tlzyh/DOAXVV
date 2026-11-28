@@ -68,6 +68,8 @@ public:
     bool load_materials(const std::filesystem::path& path, std::string& error);
     const Texture* texture(int image, Renderer& renderer);
     int find_node(const std::string& name) const;
+    // costume material drawn with the body skin (skin shader, color in slot 0)
+    bool body_skin(int material) const;
 
     std::filesystem::path path;
     std::vector<ModelNode> nodes;

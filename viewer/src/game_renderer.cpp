@@ -269,7 +269,9 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
                 c.flags |= GameHighlight;
             for (int s = 0; s < 4; ++s) {
                 const TextureRef* ref = mat.slot(item.material->slot_map[s]);
-                const Texture* tex = ref ? model.texture(ref->image, renderer) : nullptr;
+                const Texture* tex = ref && item.material->slot_map[s] == 0 ? base_override(*d.part, prim.material) : nullptr;
+                if (ref && !tex)
+                    tex = model.texture(ref->image, renderer);
                 c.uv_set[s] = ref ? uint32_t(ref->uv) : 0;
                 if (!tex)
                     tex = s == 1 || (s == 2 && item.material->family == GameFamily::WetCloth) ? flat_normal_.get()

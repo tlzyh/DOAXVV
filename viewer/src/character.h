@@ -23,9 +23,14 @@ struct Part {
     std::vector<char> hidden;              // per primitive
     std::vector<int> variants;             // meshes WGT_A, WGT_B, ...: alternative looks, one shown at a time
     int variant = 0;
+    // the character's own skin color, replacing slot 0 of the costume's body skin materials
+    std::shared_ptr<Texture> body_base;
+    std::vector<char> body_skin;  // per material
 };
 
 void show_variant(Part& part, int index);
+// texture to draw instead of slot 0 of that material, or null
+const Texture* base_override(const Part& part, int material);
 
 struct LoadedBank {
     std::string hash;
@@ -70,6 +75,10 @@ public:
     const std::map<std::string, DirectX::XMFLOAT3>& body_scale() const { return body_scale_; }
     bool use_body_scale = true;
 
+    // body skin color texture of the character (bodybase.csv) and its UV layout ("KAS" or "HON");
+    // used on costumes of the same layout only. Empty png clears it.
+    void set_body_base(const std::filesystem::path& png, const std::string& layout, Renderer& renderer);
+
     void pose(size_t clip, float frame, bool animate);
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
@@ -82,8 +91,11 @@ private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
                     const std::vector<XMFLOAT4X4>& rest_world);
     void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool body_scale);
+    void apply_body_base(Part& part) const;
 
     std::vector<Part> parts_;
+    std::shared_ptr<Texture> body_base_;
+    std::string body_layout_;
     std::map<std::string, DirectX::XMFLOAT3> body_scale_;  // by bone name
     std::vector<LoadedBank> banks_;
     std::map<std::filesystem::path, std::weak_ptr<GltfModel>> model_cache_;

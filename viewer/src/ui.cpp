@@ -362,6 +362,12 @@ void model_panel(AppState& app) {
     ImGui::TextWrapped("%s", part.glb.c_str());
     ImGui::Text("节点 %d  蒙皮 %d  图元 %d  材质 %d  贴图 %d", int(model.nodes.size()), int(model.skins.size()),
                 int(model.primitives.size()), int(model.materials.size()), int(model.images.size()));
+    if (std::any_of(part.body_skin.begin(), part.body_skin.end(), [](char c) { return c != 0; })) {
+        ImGui::TextUnformatted(part.body_base ? "身体底色：角色 bodybase" : "身体底色：服装自带");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("游戏用角色自己的 bodybase 换掉服装身体皮肤的底色贴图；\n"
+                              "服装的 UV 布局（KAS_/MAR_ 一种，HON_ 一种）和角色不同时不换");
+    }
 
     if (!part.variants.empty()) {
         const std::string& current = model.mesh_names[part.variants[part.variant]];
@@ -511,6 +517,8 @@ void select_character(AppState& app, int index) {
     auto scale = app.catalog.body_scales.find(ch.char_id);
     app.character.set_body_scale(scale != app.catalog.body_scales.end() ? scale->second
                                                                         : std::map<int, std::array<float, 3>>{});
+    app.character.set_body_base(ch.body_base.empty() ? std::filesystem::path() : app.catalog.resolve(ch.body_base),
+                                ch.body_layout, *app.renderer);
     load_part(app, PartRole::Costume, app.costume_glb);
     load_part(app, PartRole::Hair, app.hair_glb);
     load_part(app, PartRole::Face, ch.face_glb);

@@ -299,3 +299,19 @@ const Texture* GltfModel::texture(int image, Renderer& renderer) {
     img.failed = !img.texture;
     return img.texture.get();
 }
+
+// The skin shader has four slots (color, sweat mask, 3D normal map, detail); the body skin is the one
+// of WGT_body*. Costumes without such a material keep their skin on another mesh. Material names say
+// nothing: mtl0_0 is a swimsuit part in many costumes.
+bool GltfModel::body_skin(int material) const {
+    auto skin = [](const ModelMaterial& m) {
+        return std::any_of(m.textures.begin(), m.textures.end(), [](const TextureRef& t) { return t.slot == 3; });
+    };
+    auto on_body = [&](const ModelMaterial& m) {
+        return skin(m) && std::any_of(m.meshes.begin(), m.meshes.end(), [&](int mesh) {
+                   return mesh_names[size_t(mesh)].compare(0, 8, "WGT_body") == 0;
+               });
+    };
+    const ModelMaterial& m = materials[size_t(material)];
+    return skin(m) && (on_body(m) || std::none_of(materials.begin(), materials.end(), on_body));
+}

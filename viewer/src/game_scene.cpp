@@ -196,17 +196,6 @@ bool on_mesh(const GltfModel& model, const ModelMaterial& m, const char* prefix,
     return false;
 }
 
-// The skin shader has four slots (color, sweat mask, 3D normal map, detail); the body skin is the one
-// of WGT_body*. Costumes without such a material keep their skin on another mesh. Material names say
-// nothing: mtl0_0 is a swimsuit part in many costumes.
-bool costume_skin(const GltfModel& model, int index) {
-    auto body_skin = [&](const ModelMaterial& m) { return has_slot(m, 3) && on_mesh(model, m, "WGT_body", false); };
-    const ModelMaterial& m = model.materials[size_t(index)];
-    if (!has_slot(m, 3))
-        return false;
-    return body_skin(m) || std::none_of(model.materials.begin(), model.materials.end(), body_skin);
-}
-
 bool face_paint(const GltfModel& model, const ModelMaterial& m) { return on_mesh(model, m, "face_paint", true); }
 
 void set_id(GameDrawConstants& c, int id) {
@@ -461,7 +450,7 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
         family = GameFamily::Hair;
     else if (blend)
         family = GameFamily::Pbs;
-    else if ((part.role == PartRole::Costume && costume_skin(*part.model, material_index)) ||
+    else if ((part.role == PartRole::Costume && part.model->body_skin(material_index)) ||
              (part.role == PartRole::Face && has_slot(mat, 3)))
         family = GameFamily::Skin;
     else if (!mat.slot(1) || !mat.slot(2))

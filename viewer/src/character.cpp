@@ -1,5 +1,7 @@
 #include "character.h"
 
+#include <stb_image.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -97,6 +99,37 @@ void show_variant(Part& part, int index) {
                 part.hidden[p] = v != index;
 }
 
+const Texture* base_override(const Part& part, int material) {
+    return part.body_base && material >= 0 && material < int(part.body_skin.size()) && part.body_skin[material]
+               ? part.body_base.get()
+               : nullptr;
+}
+
+void Character::set_body_base(const std::filesystem::path& png, const std::string& layout, Renderer& renderer) {
+    body_base_.reset();
+    body_layout_ = layout;
+    int w = 0, h = 0, n = 0;
+    std::u8string utf8 = png.u8string();
+    if (!png.empty())
+        if (unsigned char* pixels = stbi_load(reinterpret_cast<const char*>(utf8.c_str()), &w, &h, &n, 4)) {
+            body_base_ = renderer.create_texture(pixels, w, h);
+            stbi_image_free(pixels);
+        }
+    if (Part* costume = part(PartRole::Costume))
+        apply_body_base(*costume);
+}
+
+// costume prefixes: KAS_ and MAR_ bodies share one UV layout, HON_ has its own
+void Character::apply_body_base(Part& part) const {
+    std::string prefix = std::filesystem::path(reinterpret_cast<const char8_t*>(part.glb.c_str())).filename().string();
+    prefix = prefix.substr(0, prefix.find('_'));
+    std::string layout = prefix == "KAS" || prefix == "MAR" ? "KAS" : prefix == "HON" ? "HON" : "";
+    part.body_base = !layout.empty() && layout == body_layout_ ? body_base_ : nullptr;
+    part.body_skin.assign(part.model->materials.size(), 0);
+    for (int m = 0; m < int(part.body_skin.size()); ++m)
+        part.body_skin[m] = part.model->body_skin(m);
+}
+
 Part* Character::part(PartRole role) {
     for (auto& p : parts_)
         if (p.role == role)
@@ -143,6 +176,8 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
         show_variant(part, 0);
     else
         part.variants.clear();
+    if (role == PartRole::Costume)
+        apply_body_base(part);
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;
@@ -368,7 +403,9 @@ void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMF
             item.constants.alpha_mode = uint32_t(mat->alpha_mode);
             item.constants.alpha_cutoff = mat->alpha_cutoff;
             if (const TextureRef* t = mat->slot(0)) {
-                item.color = model.texture(t->image, renderer);
+                item.color = base_override(*d.part, prim.material);
+                if (!item.color)
+                    item.color = model.texture(t->image, renderer);
                 item.constants.color_uv = uint32_t(t->uv);
             }
             for (const TextureRef& t : mat->textures) {
