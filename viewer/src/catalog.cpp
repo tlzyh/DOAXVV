@@ -1,6 +1,8 @@
 #include "catalog.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -79,12 +81,31 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
     if (!read_csv(catalog / "motions.csv", mots, error))
         mots = {};  // optional: run tools\export_motion.py
 
-    int c_row = chars.column("row"), c_code = chars.column("code"), c_face = chars.column("face_glb"),
-        c_effect = chars.column("effect_glb");
+    int c_row = chars.column("row"), c_id = chars.column("char_id"), c_code = chars.column("code"),
+        c_face = chars.column("face_glb"), c_effect = chars.column("effect_glb");
     for (auto& r : chars.rows) {
         if (r[c_face].empty())
             continue;  // the default chrall row has no face
-        characters.push_back({to_int(r[c_row]), r[c_code], r[c_face], c_effect >= 0 ? r[c_effect] : ""});
+        characters.push_back({to_int(r[c_row]), c_id >= 0 ? to_int(r[c_id]) : 0, r[c_code], r[c_face],
+                              c_effect >= 0 ? r[c_effect] : ""});
+    }
+
+    // optional (tools\chr_data.py): id = (body part << 16) | character, then three float bit patterns
+    CsvTable scales;
+    std::string scale_error;
+    if (read_csv(dir / "chr_data" / "scale.csv", scales, scale_error)) {
+        int s_id = scales.column("id"), s_w = scales.column("w1");
+        for (auto& r : scales.rows) {
+            if (s_id < 0 || s_w < 0 || s_w + 2 >= int(r.size()))
+                break;
+            uint32_t id = uint32_t(std::stoul(r[s_id], nullptr, 16));
+            std::array<float, 3> s;
+            for (int k = 0; k < 3; ++k) {
+                uint32_t bits = uint32_t(std::stoul(r[s_w + k], nullptr, 16));
+                std::memcpy(&s[k], &bits, 4);
+            }
+            body_scales[int(id & 0xffff)][int(id >> 16)] = s;
+        }
     }
 
     int k_char = cos.column("char"), k_kind = cos.column("kind"), k_number = cos.column("number"),

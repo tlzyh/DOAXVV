@@ -29,18 +29,22 @@ bool ends_with(const std::string& text, const char* suffix) {
     return text.size() >= n && text.compare(text.size() - n, n, suffix) == 0;
 }
 
-// model leg length / motion leg length, from frame 0 (export_gltf.py leg_ratio)
-float leg_ratio(const GltfModel& model, const MotionBank& bank, const MotionClip& clip) {
+// model leg length / motion leg length, from frame 0 (export_gltf.py leg_ratio); the model's bones are
+// measured in its rest pose with the body scale, which shortens the legs
+float leg_ratio(const GltfModel& model, const MotionBank& bank, const MotionClip& clip,
+                const std::vector<XMFLOAT4X4>& rest_world) {
     float model_len = 0, motion_len = 0;
     for (size_t i = 0; i < bank.names.size(); ++i) {
         const std::string& name = bank.names[i];
         if (!ends_with(name, "_LeftUpLeg") && !ends_with(name, "_LeftLeg") && !ends_with(name, "_LeftFoot"))
             continue;
         int node = model.find_node(name);
-        if (node < 0)
+        int parent = node < 0 ? -1 : model.nodes[node].parent;
+        if (parent < 0)
             continue;
-        const XMFLOAT4X4& m = model.nodes[node].local;
-        model_len += std::sqrt(m._41 * m._41 + m._42 * m._42 + m._43 * m._43);
+        const XMFLOAT4X4 &a = rest_world[node], &b = rest_world[parent];
+        float dx = a._41 - b._41, dy = a._42 - b._42, dz = a._43 - b._43;
+        model_len += std::sqrt(dx * dx + dy * dy + dz * dz);
         float ch[9];
         clip.sample(uint32_t(i), 0, ch);
         motion_len += std::sqrt(ch[0] * ch[0] + ch[1] * ch[1] + ch[2] * ch[2]);
@@ -54,6 +58,44 @@ bool hidden_by_default(const std::string& mesh) {
     return mesh.find("SHADOW") != std::string::npos || mesh.find("zdmodel") != std::string::npos ||
            mesh.find("sweat") != std::string::npos ||
            mesh.find("_z_break") != std::string::npos || ends_with(mesh, "_brk");
+}
+
+// chr_data scale body part numbers. Limbs use the right side's MOT number for both sides (checked on the
+// misaki capture for hands, upper legs and shoulders; 13 / 14 follow the same pattern). 21 / 22 are equal
+// for every character, 23 / 24 (1.0 or 1.01) are not placed yet.
+const std::map<int, std::vector<const char*>>& body_parts() {
+    static const std::map<int, std::vector<const char*>> parts = {
+        {0, {"MOT00_Hips"}},
+        {2, {"MOT02_Chest"}},
+        {11, {"MOT11_RightHand", "MOT05_LeftHand"}},
+        {12, {"MOT12_RightUpLeg", "MOT06_LeftUpLeg"}},
+        {13, {"MOT13_RightLeg", "MOT07_LeftLeg"}},
+        {14, {"MOT14_RightArm", "MOT08_LeftArm"}},
+        {16, {"MOT16_Waist"}},
+        {19, {"MOT19_RightShoulder", "MOT17_LeftShoulder"}},
+        {21, {"OPT_Breast_Left_base"}},
+        {22, {"OPT_Breast_Right_base"}},
+    };
+    return parts;
+}
+
+// physics chain bones: the game sets their world matrices from the simulation, without the body scale;
+// the *00 roots keep it
+bool physics_bone(const std::string& name) {
+    return name.rfind("OPT_ywrk_", 0) == 0 && !ends_with(name, "00");
+}
+
+// keeps position and orientation, drops scale and shear (rows are the axes: v * M)
+XMFLOAT4X4 orthonormal(const XMFLOAT4X4& m) {
+    XMVECTOR x = XMVector3Normalize(XMVectorSet(m._11, m._12, m._13, 0));
+    XMVECTOR y = XMVectorSet(m._21, m._22, m._23, 0);
+    XMVECTOR z = XMVector3Normalize(XMVector3Cross(x, y));
+    y = XMVector3Cross(z, x);
+    XMFLOAT4X4 out = m;
+    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._11), x);
+    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._21), y);
+    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&out._31), z);
+    return out;
 }
 
 }  // namespace
@@ -134,13 +176,35 @@ int Character::clip_frames(size_t clip) const {
     return frames;
 }
 
-void Character::apply_bank(Part& part, const LoadedBank& loaded, size_t clip_index, float frame) {
+void Character::set_body_scale(const std::map<int, std::array<float, 3>>& rows) {
+    body_scale_.clear();
+    for (auto& [number, s] : rows) {
+        auto it = body_parts().find(number);
+        if (it == body_parts().end() || (s[0] == 1 && s[1] == 1 && s[2] == 1))
+            continue;
+        for (const char* name : it->second)
+            body_scale_[name] = XMFLOAT3(s[0], s[1], s[2]);
+    }
+}
+
+void Character::apply_body_scale(Part& part) const {
+    if (!use_body_scale)
+        return;
+    for (auto& [name, s] : body_scale_) {
+        int node = part.model->find_node(name);
+        if (node >= 0)  // in the bone's own space: it scales the bone and carries down to its children
+            part.local[node] = store(XMMatrixScaling(s.x, s.y, s.z) * load(part.local[node]));
+    }
+}
+
+void Character::apply_bank(Part& part, const LoadedBank& loaded, size_t clip_index, float frame,
+                           const std::vector<XMFLOAT4X4>& rest_world) {
     const MotionBank& bank = loaded.file->banks[loaded.bank];
     const MotionClip* clip = loaded.file->clip(loaded.bank, clip_index);
     if (!clip)
         return;
     const GltfModel& model = *part.model;
-    float ratio = loaded.kind == BankKind::Body ? leg_ratio(model, bank, *clip) : 1.0f;
+    float ratio = loaded.kind == BankKind::Body ? leg_ratio(model, bank, *clip, rest_world) : 1.0f;
     for (size_t i = 0; i < bank.names.size(); ++i) {
         int node = bank.names[i].empty() ? -1 : model.find_node(bank.names[i]);
         if (node < 0)
@@ -161,7 +225,8 @@ void Character::apply_bank(Part& part, const LoadedBank& loaded, size_t clip_ind
     }
 }
 
-void Character::forward(Part& part, const std::vector<int>& root_override, const Part* source) {
+void Character::forward(Part& part, const std::vector<int>& root_override, const Part* source,
+                        bool strip_physics) {
     const auto& nodes = part.model->nodes;
     part.world.resize(nodes.size());
     std::vector<int> stack;
@@ -173,9 +238,13 @@ void Character::forward(Part& part, const std::vector<int>& root_override, const
         stack.pop_back();
         const ModelNode& n = nodes[i];
         if (n.parent < 0)
-            part.world[i] = source && root_override[i] >= 0 ? source->world[root_override[i]] : part.local[i];
+            // faces and hair hang on the costume's bone without its body scale (unit scale in the capture)
+            part.world[i] = source && root_override[i] >= 0 ? orthonormal(source->world[root_override[i]])
+                                                            : part.local[i];
         else
             part.world[i] = store(load(part.local[i]) * load(part.world[n.parent]));
+        if (strip_physics && physics_bone(n.name))
+            part.world[i] = orthonormal(part.world[i]);
         for (int c : n.children)
             stack.push_back(c);
     }
@@ -189,11 +258,19 @@ void Character::pose(size_t clip, float frame, bool animate) {
             p.local[i] = p.model->nodes[i].local;
     }
     if (costume) {
-        if (animate)
+        bool strip = use_body_scale && !body_scale_.empty();
+        if (animate) {
+            apply_body_scale(*costume);
+            forward(*costume, {}, nullptr, strip);
+            std::vector<XMFLOAT4X4> rest = costume->world;
+            for (size_t i = 0; i < costume->model->nodes.size(); ++i)
+                costume->local[i] = costume->model->nodes[i].local;
             for (auto& b : banks_)
                 if (b.kind != BankKind::Face)
-                    apply_bank(*costume, b, clip, frame);
-        forward(*costume, {}, nullptr);
+                    apply_bank(*costume, b, clip, frame, rest);
+        }
+        apply_body_scale(*costume);
+        forward(*costume, {}, nullptr, strip);
     }
     for (auto& p : parts_) {
         if (&p == costume)
@@ -220,8 +297,8 @@ void Character::pose(size_t clip, float frame, bool animate) {
         if (animate)
             for (auto& b : banks_)
                 if (b.kind == BankKind::Face)
-                    apply_bank(p, b, clip, frame);
-        forward(p, override_of, costume);
+                    apply_bank(p, b, clip, frame, p.world);
+        forward(p, override_of, costume, false);
     }
 }
 

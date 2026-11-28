@@ -1,6 +1,7 @@
 // Reads the relation tables under out\catalog\ (see 阶段总结.md 4.2).
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -16,6 +17,7 @@ bool read_csv(const std::filesystem::path& path, CsvTable& table, std::string& e
 
 struct CharacterEntry {
     int row = 0;
+    int char_id = 0;  // the game's character number (chr_characters.csv char_id)
     std::string code;
     std::string face_glb;
     std::string effect_glb;
@@ -48,6 +50,8 @@ public:
     std::map<int, std::vector<CostumeEntry>> costumes;  // by character row
     std::map<int, std::vector<MotionSet>> motion_sets;  // by character row
     std::map<std::string, std::string> motion_files;    // char_dat hash -> path relative to the out folder
+    // chr_data scale rows (out\chr_data\scale.csv): char_id -> body part number -> x, y, z scale
+    std::map<int, std::map<int, std::array<float, 3>>> body_scales;
 
     std::filesystem::path resolve(const std::string& relative) const { return out_dir / relative; }
 };

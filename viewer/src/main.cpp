@@ -105,6 +105,11 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
     std::fprintf(f, "motion set %d, banks %d, clips %d, clip %d frames %d, frame %.1f\n", app.motion_set,
                  int(character.banks().size()), int(character.clip_count()), app.clip,
                  character.clip_count() ? character.clip_frames(size_t(app.clip)) : 0, app.frame);
+    std::fprintf(f, "body scale %s, %d bones:", character.use_body_scale ? "on" : "off",
+                 int(character.body_scale().size()));
+    for (auto& [name, s] : character.body_scale())
+        std::fprintf(f, " %s %.3f %.3f %.3f;", name.c_str(), s.x, s.y, s.z);
+    std::fprintf(f, "\n");
     std::fprintf(f, "draw items %d\n", int(draw_count));
     // one line per material of the game render mode: family, PBS type and where it came from
     std::vector<const GameMaterial*> listed;
@@ -122,11 +127,15 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
                      m.pbs >= 0 ? app.scene.pbs[size_t(m.pbs)].name.c_str() : "-", int(m.passes.size()),
                      m.source.c_str());
     }
-    float top[3] = {0, -1e9f, 0};
-    for (auto& s : character.skeleton())
+    float top[3] = {0, -1e9f, 0}, bottom[3] = {0, 1e9f, 0};
+    for (auto& s : character.skeleton()) {
         if (s.to[1] > top[1])
             std::copy(s.to, s.to + 3, top);
+        if (s.to[1] < bottom[1])
+            std::copy(s.to, s.to + 3, bottom);
+    }
     std::fprintf(f, "highest bone tip %.3f %.3f %.3f\n", top[0], top[1], top[2]);
+    std::fprintf(f, "lowest bone tip %.3f %.3f %.3f\n", bottom[0], bottom[1], bottom[2]);
     std::fclose(f);
 }
 
@@ -144,7 +153,7 @@ int main(int argc, char** argv) {
     fs::path screenshot;
     int start_row = 10, start_motion = -1, start_clip = 0, start_debug = 0, shot_frames = 20;
     float start_frame = 0, start_fov = 0;
-    bool show_ui = true, show_skeleton = false, camera_override = false;
+    bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true;
     CameraState camera;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -190,6 +199,8 @@ int main(int argc, char** argv) {
             show_ui = false;
         else if (arg == "--skeleton")
             show_skeleton = true;
+        else if (arg == "--no-body-scale")
+            body_scale = false;
     }
 
     AppState app;
@@ -266,6 +277,7 @@ int main(int argc, char** argv) {
         frame_camera(app);
     app.view.debug_mode = start_debug;
     app.view.skeleton = show_skeleton;
+    app.character.use_body_scale = body_scale;
     if (camera_override)
         app.camera = camera;
     if (start_fov > 0)

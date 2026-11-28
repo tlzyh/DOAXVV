@@ -5,6 +5,7 @@
 #include "gltf_model.h"
 #include "motion.h"
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -58,6 +59,12 @@ public:
     size_t clip_count() const;
     int clip_frames(size_t clip) const;  // longest bank of that clip
 
+    // body shape of the character (chr_data scale rows: body part number -> x, y, z); applies to the
+    // costume skeleton only, the game attaches face and hair without it
+    void set_body_scale(const std::map<int, std::array<float, 3>>& rows);
+    const std::map<std::string, DirectX::XMFLOAT3>& body_scale() const { return body_scale_; }
+    bool use_body_scale = true;
+
     void pose(size_t clip, float frame, bool animate);
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
@@ -67,10 +74,13 @@ public:
     std::vector<BoneSegment> skeleton() const;
 
 private:
-    void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame);
-    void forward(Part& part, const std::vector<int>& root_override, const Part* source);
+    void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
+                    const std::vector<XMFLOAT4X4>& rest_world);
+    void apply_body_scale(Part& part) const;
+    void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool strip_physics);
 
     std::vector<Part> parts_;
+    std::map<std::string, DirectX::XMFLOAT3> body_scale_;  // by bone name
     std::vector<LoadedBank> banks_;
     std::map<std::filesystem::path, std::weak_ptr<GltfModel>> model_cache_;
     std::map<std::string, std::weak_ptr<MotionFile>> motion_cache_;

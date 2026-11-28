@@ -331,6 +331,19 @@ void model_panel(AppState& app) {
         ImGui::End();
         return;
     }
+    const auto& body_scale = app.character.body_scale();
+    if (body_scale.empty()) {
+        ImGui::TextDisabled("这个角色没有体型缩放（chr_data scale）");
+    } else {
+        ImGui::Checkbox("角色体型（chr_data scale）", &app.character.use_body_scale);
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted("只缩放服装骨架，脸和头发不缩放；物理骨骼 OPT_ywrk_* 去掉缩放");
+            for (auto& [name, s] : body_scale)
+                ImGui::Text("%-22s %.3f %.3f %.3f", name.c_str(), s.x, s.y, s.z);
+            ImGui::EndTooltip();
+        }
+    }
     app.inspect_part = std::clamp(app.inspect_part, 0, int(parts.size()) - 1);
     if (ImGui::BeginTabBar("parts")) {
         for (int i = 0; i < int(parts.size()); ++i)
@@ -483,6 +496,9 @@ void select_character(AppState& app, int index) {
     app.costume_glb = first("cos");
     app.hair_glb = first("hair");
     app.status.clear();
+    auto scale = app.catalog.body_scales.find(ch.char_id);
+    app.character.set_body_scale(scale != app.catalog.body_scales.end() ? scale->second
+                                                                        : std::map<int, std::array<float, 3>>{});
     load_part(app, PartRole::Costume, app.costume_glb);
     load_part(app, PartRole::Hair, app.hair_glb);
     load_part(app, PartRole::Face, ch.face_glb);
