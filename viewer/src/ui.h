@@ -56,6 +56,9 @@ struct AppState {
 
     int character_index = -1;
     std::string costume_glb, hair_glb;
+    // 湿身: wet cloth and skin (story scenes use 0.75); off keeps the captured values
+    bool wet = false;
+    float wet_amount = 0.75f;
     char filter[64] = {};
 
     int motion_set = -1;

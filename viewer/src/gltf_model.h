@@ -33,6 +33,8 @@ struct ModelMaterial {
     int tmc_material = -1;
     int alpha_mode = 0;  // 0 opaque, 1 mask, 2 blend
     float alpha_cutoff = 0.5f;
+    // slot 0 dry color, slot 1 wet color, slot 2 normal volume (dry, wet slice)
+    bool wet_cloth = false;
     std::vector<TextureRef> textures;
     std::vector<std::vector<float>> mtrcol;  // raw MtrCol rows
     std::vector<int> meshes;                 // meshes with a primitive of this material
@@ -47,6 +49,7 @@ struct ModelImage {
     std::shared_ptr<Texture> texture;  // loaded on first use
     bool failed = false;
     bool normal_map = false;  // set on load from the average color
+    int next_slice = -1;      // volume textures: image of the next slice (NN_1.png), -1 for the last / 2D
 };
 
 struct ModelPrimitive {

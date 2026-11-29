@@ -354,15 +354,17 @@ void Renderer::draw_scene(std::vector<DrawItem>& items, const FrameConstants& fr
             item.color ? item.color->srgb.Get() : nullptr,
             item.normal ? item.normal->linear.Get() : nullptr,
             item.slot ? (frame.debug_slot == 0 ? item.slot->srgb.Get() : item.slot->linear.Get()) : nullptr,
+            item.wet_color ? item.wet_color->srgb.Get() : nullptr,
+            item.wet_normal ? item.wet_normal->linear.Get() : nullptr,
         };
-        c->PSSetShaderResources(0, 3, srvs);
+        c->PSSetShaderResources(0, 5, srvs);
         UINT stride = sizeof(Vertex), offset = 0;
         c->IASetVertexBuffers(0, 1, &item.vertices, &stride, &offset);
         c->IASetIndexBuffer(item.indices, item.index_format, 0);
         c->DrawIndexed(item.index_count, 0, 0);
     }
-    ID3D11ShaderResourceView* none[3] = {};
-    c->PSSetShaderResources(0, 3, none);
+    ID3D11ShaderResourceView* none[5] = {};
+    c->PSSetShaderResources(0, 5, none);
 }
 
 void Renderer::begin_ui() {

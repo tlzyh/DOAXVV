@@ -49,7 +49,7 @@ struct FrameConstants {
     int pad = 0;
 };
 
-enum DrawFlags : uint32_t { HasColor = 1, HasNormal = 2, HasSlot = 4, Highlight = 8 };
+enum DrawFlags : uint32_t { HasColor = 1, HasNormal = 2, HasSlot = 4, Highlight = 8, Wet = 16 };
 
 // Mirrors cbuffer Draw in shaders/model.hlsl.
 struct DrawConstants {
@@ -57,7 +57,8 @@ struct DrawConstants {
     uint32_t flags = 0;
     uint32_t alpha_mode = 0;  // 0 opaque, 1 mask, 2 blend
     float alpha_cutoff = 0.5f;
-    uint32_t color_uv = 0, normal_uv = 0, slot_uv = 0, pad = 0;
+    uint32_t color_uv = 0, normal_uv = 0, slot_uv = 0;
+    float wet = 0;  // with Wet: mix towards wet_color / wet_normal
 };
 
 struct DrawItem {
@@ -68,6 +69,8 @@ struct DrawItem {
     const Texture* color = nullptr;
     const Texture* normal = nullptr;
     const Texture* slot = nullptr;  // texture of the debug slot
+    const Texture* wet_color = nullptr;   // wet cloth: slot 1, read with the color uv
+    const Texture* wet_normal = nullptr;  // wet cloth: slice 1 of the normal volume, read with the normal uv
     DrawConstants constants;
     float depth = 0;  // view depth of the primitive centre, for sorting blended draws
 };

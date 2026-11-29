@@ -10,15 +10,18 @@ struct GameDrawItem {
     const GameMaterial* material = nullptr;
     GameDrawConstants constants[2];  // per pass: pass constants + joint offset, uv sets, highlight
     ID3D11ShaderResourceView* textures[2][4] = {};
+    ID3D11ShaderResourceView* slice1[2] = {};  // t5: slice 1 of the t2 volume, else the t2 texture
     float depth = 0;
 };
 
 class GameRenderer {
 public:
     bool reload(Renderer& renderer, std::string& log);
-    // poses come from Character::collect; uncaptured materials are guessed by GameScene::material
+    // poses come from Character::collect; uncaptured materials are guessed by GameScene::material.
+    // wet >= 0 replaces the wet amount of wet cloth and skin (gWetClothAbsParameter, gSkinSweatParameter)
     void gather(Character& character, GameScene& scene, Renderer& renderer, const DirectX::XMMATRIX& view,
-                std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items, const ModelMaterial* highlight);
+                std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items, const ModelMaterial* highlight,
+                float wet = -1);
     void render(Renderer& renderer, const GameScene& scene, const std::vector<GameDrawItem>& items,
                 GameFrameConstants& frame, const float background[3]);
     bool ready() const { return lighting_cs_ != nullptr; }

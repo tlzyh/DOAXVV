@@ -82,9 +82,9 @@ public:
     void pose(size_t clip, float frame, bool animate);
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
-    // fills joint matrices and draw items for the current pose
+    // fills joint matrices and draw items for the current pose; wet > 0 mixes wet cloth towards its wet look
     void gather(Renderer& renderer, const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints,
-                std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight);
+                std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight, float wet = 0);
     std::vector<BoneSegment> skeleton() const;
 
 private:

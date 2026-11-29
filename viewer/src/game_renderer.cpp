@@ -243,7 +243,7 @@ bool GameRenderer::ensure_targets(Renderer& renderer) {
 
 void GameRenderer::gather(Character& character, GameScene& scene, Renderer& renderer, const XMMATRIX& view,
                           std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items,
-                          const ModelMaterial* highlight) {
+                          const ModelMaterial* highlight, float wet) {
     if (!white_)
         return;
     std::vector<PrimitiveDraw> draws;
@@ -267,6 +267,11 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
             c.joint_offset = d.joint_offset;
             if (&mat == highlight)
                 c.flags |= GameHighlight;
+            GameFamily family = item.material->family;
+            if (wet >= 0 && (family == GameFamily::WetCloth || family == GameFamily::Skin)) {
+                c.params[0].x = wet;
+                c.params[0].y = 1 - wet;
+            }
             for (int s = 0; s < 4; ++s) {
                 const TextureRef* ref = mat.slot(item.material->slot_map[s]);
                 const Texture* tex = ref && item.material->slot_map[s] == 0 ? base_override(*d.part, prim.material) : nullptr;
@@ -277,6 +282,14 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
                     tex = s == 1 || (s == 2 && item.material->family == GameFamily::WetCloth) ? flat_normal_.get()
                                                                                               : white_.get();
                 item.textures[p][s] = pass.srgb[s] ? tex->srgb.Get() : tex->linear.Get();
+                if (s == 2) {
+                    item.slice1[p] = item.textures[p][s];
+                    const Texture* next = nullptr;
+                    if (ref && ref->image >= 0 && model.images[size_t(ref->image)].next_slice >= 0)
+                        next = model.texture(model.images[size_t(ref->image)].next_slice, renderer);
+                    if (next)
+                        item.slice1[p] = pass.srgb[s] ? next->srgb.Get() : next->linear.Get();
+                }
             }
         }
         items.push_back(item);
@@ -320,6 +333,7 @@ void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDraw
         c->PSSetShader(family_ps_[int(e.item->material->family)].Get(), nullptr, 0);
         upload(c, draw_cb_.Get(), &e.item->constants[e.pass], sizeof(GameDrawConstants));
         c->PSSetShaderResources(0, 4, e.item->textures[e.pass]);
+        c->PSSetShaderResources(5, 1, &e.item->slice1[e.pass]);
         const ModelPrimitive& prim = *e.item->primitive;
         UINT stride = sizeof(Vertex), offset = 0;
         ID3D11Buffer* vb = prim.vertices.Get();

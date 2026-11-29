@@ -25,6 +25,7 @@ struct Json {
     }
     int as_int(int fallback = 0) const { return type == Number ? int(number) : fallback; }
     float as_float(float fallback = 0) const { return type == Number ? float(number) : fallback; }
+    bool as_bool(bool fallback = false) const { return type == Bool ? number != 0 : fallback; }
 
     static Json parse(const char* text) {
         if (!text)

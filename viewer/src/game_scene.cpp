@@ -305,6 +305,19 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
         }
     if (hair_blended_.passes.empty())
         hair_blended_ = templates_[int(GameFamily::Hair)];
+    // captures without wet cloth (tam, hon): the cloth draw with the wet cloth inputs, t1 the wet
+    // color (sRGB) and dry gWetClothAbsParameter
+    GameMaterial& wet = templates_[int(GameFamily::WetCloth)];
+    if (wet.passes.empty() && !templates_[int(GameFamily::Cloth)].passes.empty()) {
+        wet = templates_[int(GameFamily::Cloth)];
+        wet.family = GameFamily::WetCloth;
+        wet.source += "（布料改湿布料）";
+        for (auto& p : wet.passes) {
+            p.srgb[1] = true;
+            p.constants.params[0] = {0, 1, 0.25f, 0.5f};
+        }
+        wet.original = wet.passes;
+    }
     loaded_ = true;
     return true;
 }
@@ -471,6 +484,8 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
     else if ((part.role == PartRole::Costume && part.model->body_skin(material_index)) ||
              (part.role == PartRole::Face && has_slot(mat, 3)))
         family = GameFamily::Skin;
+    else if (mat.wet_cloth)
+        family = GameFamily::WetCloth;
     else if (!mat.slot(1) || !mat.slot(2))
         family = GameFamily::ClothFlat;
     bool hidden = out.hidden;

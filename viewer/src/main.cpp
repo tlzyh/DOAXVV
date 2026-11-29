@@ -152,7 +152,8 @@ int main(int argc, char** argv) {
     // --screenshot renders a few frames, writes the BMP plus a .txt report and exits (for scripted checks)
     fs::path screenshot;
     int start_row = 10, start_motion = -1, start_clip = 0, start_debug = 0, shot_frames = 20;
-    float start_frame = 0, start_fov = 0;
+    float start_frame = 0, start_fov = 0, start_wet = -1;
+    std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true;
     CameraState camera;
     for (int i = 1; i < argc; ++i) {
@@ -195,6 +196,10 @@ int main(int argc, char** argv) {
             camera.pitch = float(std::atof(argv[++i]));
         } else if (arg == "--fov" && has_value)
             start_fov = float(std::atof(argv[++i]));
+        else if (arg == "--wet" && has_value)
+            start_wet = float(std::atof(argv[++i]));
+        else if (arg == "--hide-mesh" && has_value)
+            hide_meshes.push_back(argv[++i]);
         else if (arg == "--no-ui")
             show_ui = false;
         else if (arg == "--skeleton")
@@ -270,6 +275,12 @@ int main(int argc, char** argv) {
             load_part(app, PartRole::Hair, start_hair);
         if (start_motion >= 0)
             select_motion(app, start_motion);
+        for (Part& part : app.character.parts())
+            for (size_t p = 0; p < part.model->primitives.size(); ++p) {
+                const std::string& mesh = part.model->mesh_names[size_t(part.model->primitives[p].mesh)];
+                if (std::find(hide_meshes.begin(), hide_meshes.end(), mesh) != hide_meshes.end())
+                    part.hidden[p] = 1;
+            }
     }
     app.clip = start_clip;
     app.frame = start_frame;
@@ -282,6 +293,10 @@ int main(int argc, char** argv) {
         app.camera = camera;
     if (start_fov > 0)
         app.camera.fov = start_fov;
+    if (start_wet >= 0) {
+        app.wet = true;
+        app.wet_amount = std::min(start_wet, 1.0f);
+    }
     if (!screenshot.empty())
         app.playing = false;
     int frame_number = 0;
@@ -379,7 +394,8 @@ int main(int argc, char** argv) {
         game_items.clear();
         float clear[4] = {v.background[0], v.background[1], v.background[2], 1};
         if (app.render == RenderMode::Game && app.scene.loaded() && app.game.ready()) {
-            app.game.gather(app.character, app.scene, renderer, view, joints, game_items, highlight);
+            app.game.gather(app.character, app.scene, renderer, view, joints, game_items, highlight,
+                            app.wet ? app.wet_amount : -1);
             renderer.upload_joints(joints);
             GameFrameConstants game{};
             XMStoreFloat4x4(&game.view_proj, view_proj);
@@ -399,7 +415,7 @@ int main(int argc, char** argv) {
                          (g.bloom ? GameBloom : 0) | (g.sss ? GameSss : 0);
             app.game.render(renderer, app.scene, game_items, game, v.background);
         } else {
-            app.character.gather(renderer, view, joints, items, v.debug_slot, highlight);
+            app.character.gather(renderer, view, joints, items, v.debug_slot, highlight, app.wet ? app.wet_amount : 0);
             renderer.upload_joints(joints);
             renderer.begin_frame(clear);
             renderer.draw_scene(items, frame, v.wireframe);

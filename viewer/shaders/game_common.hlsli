@@ -122,6 +122,7 @@ Texture2D tex1 : register(t1);
 Texture2D tex2 : register(t2);
 Texture2D tex3 : register(t3);
 Texture2D suntan_map : register(t4);
+Texture2D tex5 : register(t5);  // slice 1 of the slot 2 normal volume (wet cloth, skin)
 
 struct Joint { float4 r0, r1, r2, r3; };
 StructuredBuffer<Joint> joints : register(t16);

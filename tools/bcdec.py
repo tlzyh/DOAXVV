@@ -183,10 +183,18 @@ def _mask_channel(values, mask):
     return (channel * 255 // top).astype(np.uint8)
 
 
-def decode_dds(data):
-    """Return (rgba uint8 array, dxgi format or fourcc) for the top mip."""
+def dds_depth(data):
+    """Number of slices of a volume DDS, 1 for 2D textures."""
+    flags, = struct.unpack_from("<I", data, 8)
+    return max(struct.unpack_from("<I", data, 24)[0], 1) if flags & 0x800000 else 1
+
+
+def decode_dds(data, layer=0):
+    """Return (rgba uint8 array, dxgi format or fourcc) for the top mip (of slice `layer` of a volume)."""
     if data[:4] != b"DDS ":
         raise ValueError("not a DDS")
+    if not 0 <= layer < dds_depth(data):
+        raise ValueError("no slice %d" % layer)
     height, width = struct.unpack_from("<II", data, 12)
     pf_flags, fourcc, bitcount = struct.unpack_from("<I4sI", data, 80)
     masks = struct.unpack_from("<4I", data, 92)
@@ -195,7 +203,9 @@ def decode_dds(data):
         dxgi = struct.unpack_from("<I", data, 128)[0]
         offset = 148
         if dxgi in (98, 99):
+            offset += layer * ((width + 3) // 4) * ((height + 3) // 4) * 16
             return decode_bc7(data[offset:], width, height), dxgi
+        offset += layer * width * height * 4
         if dxgi in (28, 29):
             return np.frombuffer(data, np.uint8, width * height * 4, offset).reshape(height, width, 4).copy(), dxgi
         if dxgi in (87, 91):
@@ -204,6 +214,7 @@ def decode_dds(data):
     if pf_flags & 0x4:
         raise ValueError("unsupported FourCC %r" % fourcc)
     step = bitcount // 8
+    offset += layer * width * height * step
     raw = np.frombuffer(data, np.uint8, width * height * step, offset).reshape(-1, step)
     values = np.zeros(raw.shape[0], np.uint64)
     for k in range(step):

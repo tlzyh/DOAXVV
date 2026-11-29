@@ -49,15 +49,22 @@ GBuffer ps_cloth_flat(PSIn p, bool front : SV_IsFrontFace)
     return gbuffer(albedo, f.n, sample_slot(tex1, p, 1));
 }
 
-// params[0] = gWetClothAbsParameter: x wet, y dry weight, zw normal slice of the 3D normal map
-// (the glb holds only its first slice)
+// The 2-slice normal volumes are two 2D textures here (tex2 slice 0, tex5 slice 1); slice z of the
+// volume (centres at 0.25 and 0.75, linear filtering) is their mix.
+float3 sample_volume(PSIn p, float z)
+{
+    return lerp(sample_slot(tex2, p, 2).xyz, sample_slot(tex5, p, 2).xyz, saturate((z - 0.25) * 2));
+}
+
+// params[0] = gWetClothAbsParameter: x wet, y dry weight, slice z = x * w + z (0.25 dry, 0.625 at x 0.75).
+// No alpha test (ps_524852116c9f only discards when gHDRRate.x > 1).
 GBuffer ps_wet_cloth(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
     float4 wet = params[0];
-    float4 dry_tex = alpha_tested(sample_slot(tex0, p, 0)), wet_tex = sample_slot(tex1, p, 1);
+    float4 dry_tex = sample_slot(tex0, p, 0), wet_tex = sample_slot(tex1, p, 1);
     float3 albedo = material_color(wet_tex.rgb * wet.x + dry_tex.rgb * wet.y);
-    float3 n = apply_normal_map(f, sample_slot(tex2, p, 2).xyz);
+    float3 n = apply_normal_map(f, sample_volume(p, wet.x * wet.w + wet.z));
     float4 spec = float4(wet_tex.aaa, 1) * wet.x + float4(dry_tex.aaa, 1) * wet.y;
     return gbuffer(albedo, n, spec);
 }
@@ -79,8 +86,9 @@ GBuffer ps_skin(PSIn p, bool front : SV_IsFrontFace)
     c *= 1 + detail.a * flush.rgb * smat.w;
     float3 albedo = material_color(c);
 
-    float3 n = apply_normal_map(f, sample_slot(tex2, p, 2).xyz);
+    // sweat.z picks the slice of the RT1 normal, sweat.w the one of the sweat normal (0.25 / 0.75)
+    float3 n = apply_normal_map(f, sample_volume(p, sweat.z));
     GBuffer o = gbuffer(albedo, n, float4(detail.rgb, color.a));
-    o.sweat = float4(n, sweat_mask.a * sweat.x);
+    o.sweat = float4(apply_normal_map(f, sample_volume(p, sweat.w)), sweat_mask.a * sweat.x);
     return o;
 }

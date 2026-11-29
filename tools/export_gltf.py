@@ -26,7 +26,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from bcdec import decode_dds, write_png
+from bcdec import dds_depth, decode_dds, write_png
 from decrypt import inflate_all
 from motion import euler_to_quat, hemisphere, motions, quat_mul, quat_rotate
 from tmc import Tmc, TmclView
@@ -291,6 +291,15 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
 
     texture_ids = {}
     cutout = {}
+    depths = {}
+
+    def texture_depth(index):
+        if index not in depths:
+            try:
+                depths[index] = dds_depth(view.texture(index)) if index < view.texture_count() else 1
+            except (ValueError, struct.error):
+                depths[index] = 1
+        return depths[index]
 
     def texture_id(index):
         if index in texture_ids:
@@ -312,8 +321,18 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
                 handle.write(data)
         alpha = rgba[..., 3]
         cutout[index] = ((alpha < 16).mean() > 0.05, (alpha >= 240).mean() > 0.05)
+        extras = {"tmcl_texture": index}
+        # volume textures (2 slices: dry / wet normals of wet cloth, base / sweat normals of skin):
+        # the image is slice 0, the others are NN_1.png ...
+        slices = []
+        for layer in range(1, texture_depth(index)):
+            name = "%02d_%d.png" % (index, layer)
+            write_png(os.path.join(tex_dir, name), decode_dds(data, layer)[0], level=3)
+            slices.append(os.path.basename(tex_dir) + "/" + name)
+        if slices:
+            extras["slices"] = slices
         doc["images"].append({"uri": os.path.basename(tex_dir) + "/" + filename, "mimeType": "image/png",
-                              "extras": {"tmcl_texture": index}})
+                              "extras": extras})
         doc["textures"].append({"sampler": 0, "source": len(doc["images"]) - 1})
         texture_ids[index] = len(doc["textures"]) - 1
         return texture_ids[index]
@@ -355,6 +374,11 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
                         material["alphaMode"] = "BLEND"
             else:
                 texture_id(texture)
+        # wet cloth (ps_524852116c9f): dry color, wet color and a 2-slice normal volume in slot 2;
+        # skin also has the volume but a fourth slot (阶段总结.md 8)
+        slots = {s: t for s, _u, t in refs}
+        if use_flags and 2 in slots and 3 not in slots and texture_depth(slots[2]) > 1:
+            material["extras"]["wet_cloth"] = True
         if submesh.material < len(tmc.materials):
             material["extras"]["mtrcol"] = [[round(float(v), 6) for v in row] for row in tmc.materials[submesh.material]]
         doc["materials"].append(material)

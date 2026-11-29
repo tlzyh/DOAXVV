@@ -386,7 +386,7 @@ void Character::collect(const XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, s
 }
 
 void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMFLOAT4X4>& joints,
-                       std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight) {
+                       std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight, float wet) {
     std::vector<PrimitiveDraw> draws;
     collect(view, joints, draws);
     for (auto& d : draws) {
@@ -408,6 +408,7 @@ void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMF
                     item.color = model.texture(t->image, renderer);
                 item.constants.color_uv = uint32_t(t->uv);
             }
+            int normal_image = -1;
             for (const TextureRef& t : mat->textures) {
                 if (t.slot == 0 || t.image < 0)
                     continue;
@@ -415,8 +416,19 @@ void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMF
                 if (tex && model.images[t.image].normal_map) {
                     item.normal = tex;
                     item.constants.normal_uv = uint32_t(t.uv);
+                    normal_image = t.image;
                     break;
                 }
+            }
+            const TextureRef* wet_ref = mat->wet_cloth && wet > 0 ? mat->slot(1) : nullptr;
+            item.wet_color = wet_ref && item.color ? model.texture(wet_ref->image, renderer) : nullptr;
+            if (item.wet_color) {
+                int slice = normal_image >= 0 ? model.images[size_t(normal_image)].next_slice : -1;
+                item.wet_normal = slice >= 0 ? model.texture(slice, renderer) : nullptr;
+                if (!item.wet_normal)
+                    item.wet_normal = item.normal;
+                item.constants.flags |= Wet;
+                item.constants.wet = wet;
             }
             if (const TextureRef* t = mat->slot(debug_slot)) {
                 item.slot = model.texture(t->image, renderer);

@@ -200,6 +200,14 @@ void view_panel(AppState& app) {
         game_settings(app);
     else
         simple_settings(app);
+    ImGui::Checkbox("湿身", &app.wet);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("湿布料材质（ps_524852116c9f）在干、湿两张颜色图和两层法线之间混合，\n"
+                          "游戏模式里皮肤的汗湿也用同一个湿度；剧情湿身抓帧是 0.75");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!app.wet);
+    ImGui::SliderFloat("湿度", &app.wet_amount, 0, 1);
+    ImGui::EndDisabled();
     ImGui::Checkbox("垂直同步", &v.vsync);
     ImGui::SameLine();
     if (ImGui::Button("重置视角 (F)"))

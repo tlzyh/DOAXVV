@@ -67,8 +67,17 @@ void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::pa
         ModelImage image;
         if (img.uri)
             image.path = base / std::filesystem::path(reinterpret_cast<const char8_t*>(img.uri));
-        image.tmcl_texture = Json::parse(img.extras.data)["tmcl_texture"].as_int(-1);
+        Json extras = Json::parse(img.extras.data);
+        image.tmcl_texture = extras["tmcl_texture"].as_int(-1);
         images.push_back(std::move(image));
+        int previous = int(images.size()) - 1;
+        for (auto& slice : extras["slices"].items) {
+            ModelImage next;
+            next.path = base / std::filesystem::path(reinterpret_cast<const char8_t*>(slice.text.c_str()));
+            images.push_back(std::move(next));
+            images[size_t(previous)].next_slice = int(images.size()) - 1;
+            previous = int(images.size()) - 1;
+        }
     }
     std::map<int, int> image_of_tmcl;
     for (size_t i = 0; i < images.size(); ++i)
@@ -83,6 +92,7 @@ void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::pa
         material.alpha_cutoff = m.alpha_cutoff;
         Json extras = Json::parse(m.extras.data);
         material.tmc_material = extras["tmc_material"].as_int(-1);
+        material.wet_cloth = extras["wet_cloth"].as_bool();
         for (auto& t : extras["textures"].items) {
             TextureRef ref{t["slot"].as_int(), t["uv"].as_int(), t["texture"].as_int()};
             auto it = image_of_tmcl.find(ref.tmcl_texture);

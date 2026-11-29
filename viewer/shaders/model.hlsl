@@ -19,13 +19,13 @@ cbuffer Frame : register(b0)
 cbuffer Draw : register(b1)
 {
     uint joint_offset;
-    uint flags;            // 1 color, 2 normal map, 4 debug slot texture, 8 highlight
+    uint flags;            // 1 color, 2 normal map, 4 debug slot texture, 8 highlight, 16 wet cloth
     uint alpha_mode;       // 0 opaque, 1 mask, 2 blend
     float alpha_cutoff;
     uint color_uv;
     uint normal_uv;
     uint slot_uv;
-    uint draw_pad;
+    float wet;             // wet cloth: weight of wet_color / wet_normal (ps_524852116c9f)
 };
 
 struct Joint { float4 r0, r1, r2, r3; };
@@ -34,6 +34,8 @@ StructuredBuffer<Joint> joints : register(t8);
 Texture2D color_map : register(t0);
 Texture2D normal_map : register(t1);
 Texture2D slot_map : register(t2);
+Texture2D wet_color_map : register(t3);
+Texture2D wet_normal_map : register(t4);
 SamplerState linear_sampler : register(s0);
 
 struct VSIn
@@ -108,6 +110,8 @@ float4 channel_view(float4 c)
 float4 ps_main(PSIn p, bool front : SV_IsFrontFace) : SV_Target
 {
     float4 base = (flags & 1) ? color_map.Sample(linear_sampler, pick_uv(p, color_uv)) : float4(0.8, 0.8, 0.8, 1);
+    if (flags & 16)
+        base.rgb = lerp(base.rgb, wet_color_map.Sample(linear_sampler, pick_uv(p, color_uv)).rgb, wet);
     // skin color alpha is a shading mask, not opacity (阶段总结.md 8); only mask / blend use it
     float alpha = alpha_mode == 0 ? 1 : base.a;
     if (alpha_mode == 1)
@@ -122,7 +126,10 @@ float4 ps_main(PSIn p, bool front : SV_IsFrontFace) : SV_Target
     {
         float3 t = normalize(t_raw);
         float3 b = cross(n, t) * (p.tangent.w < 0 ? -1 : 1);
-        float3 tn = normal_map.Sample(linear_sampler, pick_uv(p, normal_uv)).xyz * 2 - 1;
+        float3 tn = normal_map.Sample(linear_sampler, pick_uv(p, normal_uv)).xyz;
+        if (flags & 16)
+            tn = lerp(tn, wet_normal_map.Sample(linear_sampler, pick_uv(p, normal_uv)).xyz, wet);
+        tn = tn * 2 - 1;
         n = normalize(tn.x * t + tn.y * b + tn.z * n);
     }
 
