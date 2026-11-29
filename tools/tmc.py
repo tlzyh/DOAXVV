@@ -166,6 +166,16 @@ class Tmc:
             nested = Block(blob, ttdm.off + ttdm.nested)
             if nested.name == "TTDL":
                 self.ttdl = Layout(nested)
+        # TTDH: one (in_tmcl, index) per texture number. Almost every TMC keeps all its textures in
+        # the TMCL (TTDL); a few (hon's _N_face_test_00, KAS_hair_02, common) embed some in the TTDM
+        # itself, interleaved: (0,0) (0,1) (0,2) (1,0) (1,1) (0,3) ...
+        self.texture_refs = None
+        self.embedded = []
+        if ttdm and ttdm.header:
+            ttdh = Block(blob, ttdm.off + ttdm.header)
+            if ttdh.name == "TTDH":
+                self.texture_refs = [struct.unpack_from("<II", blob, off) for off in ttdh.entries()]
+                self.embedded = [blob[off:off + size] for off, size in zip(ttdm.entries(), ttdm.sizes())]
         self.objects = [ObjGeo(Block(blob, off)) for off in self.blocks["MdlGeo"].entries()]
         info = self.blocks.get("MdlInfo")
         self.bounds = [Bounds(blob, off) for off in info.entries()] if info else []
@@ -259,9 +269,20 @@ class TmclView:
         return np.frombuffer(self._slice("IdxLay", self.tmc.idx, buffer), "<u2")
 
     def texture(self, index):
-        return self._slice("TTDL", self.tmc.ttdl, index)
+        """DDS of a TMC texture number (the number materials use)."""
+        refs = self.tmc.texture_refs
+        if refs is None:
+            return self._slice("TTDL", self.tmc.ttdl, index)
+        in_tmcl, at = refs[index]
+        if not in_tmcl:
+            return self.tmc.embedded[at]
+        if "TTDL" not in self.sections:
+            raise ValueError("texture %d is in the TMCL, which has no TTDL" % index)
+        return self._slice("TTDL", self.tmc.ttdl, at)
 
     def texture_count(self):
+        if self.tmc.texture_refs is not None and (self.tmc.embedded or "TTDL" in self.sections):
+            return len(self.tmc.texture_refs)
         return len(self.tmc.ttdl.offsets) if self.tmc.ttdl and "TTDL" in self.sections else 0
 
     def attributes(self, decl):
