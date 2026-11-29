@@ -181,10 +181,36 @@ class Tmc:
                 self.texture_refs = [struct.unpack_from("<II", blob, off) for off in ttdh.entries()]
                 self.embedded = [blob[off:off + size] for off, size in zip(ttdm.entries(), ttdm.sizes())]
         self.objects = [ObjGeo(Block(blob, off)) for off in self.blocks["MdlGeo"].entries()]
+        self._map_vertex_buffers()
         info = self.blocks.get("MdlInfo")
         self.bounds = [Bounds(blob, off) for off in info.entries()] if info else []
         self.materials = self._materials()
         self._read_nodes()
+
+    def _map_vertex_buffers(self):
+        """Set decl.vertex_buffer, the VtxLay entry of each decl.
+
+        A few TMCs (RIK_hair_00, HNB0, ...) store some vertex buffers three times in a row, so
+        VtxLay has more entries than decls and decl.buffer only indexes IdxLay. Then match the
+        decls in order to the next entry of their size (16-byte padded).
+        """
+        decls = [d for obj in self.objects for d in obj.decls]
+        sizes = self.vtx.sizes
+        need = [(d.vertex_count * d.stride + 15) // 16 * 16 for d in decls]
+        if all(d.buffer < len(sizes) and sizes[d.buffer] == n for d, n in zip(decls, need)):
+            for d in decls:
+                d.vertex_buffer = d.buffer
+            return
+        cursor = 0
+        for d, n in zip(decls, need):
+            at = cursor
+            while at < len(sizes) and sizes[at] != n:
+                at += 1
+            if at == len(sizes):
+                d.vertex_buffer = d.buffer
+                continue
+            d.vertex_buffer = at
+            cursor = at + 1
 
     @property
     def tmcl_size(self):
@@ -291,7 +317,7 @@ class TmclView:
 
     def attributes(self, decl):
         """Decode one vertex buffer into {(usage_name, index): float/int array}."""
-        raw = np.frombuffer(self.vertex_bytes(decl.buffer), np.uint8)
+        raw = np.frombuffer(self.vertex_bytes(decl.vertex_buffer), np.uint8)
         count = len(raw) // decl.stride
         rows = raw[:count * decl.stride].reshape(count, decl.stride)
         out = {}
