@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Export each character's body skin color texture (bodybase) and its layout.
+"""Export each character's body skin color texture (bodybase), its layout and skin parameters.
 
   python tools\\export_bodybase.py
 
@@ -7,24 +7,29 @@ Costumes are shared between characters, so the skin color texture inside a
 costume is only a default (the kas / mis tone). The game swaps in the
 character's own one: chrall row -> type 23 'bodybase' file (a TTDM holding one
 texture) + the type 24 file right after it (the texture data, one DDS). Checked
-on the misaki capture: the body skin draw samples exactly KAS_MIS_za_16_a's
-slot 0 texture, which equals mis's bodybase.
+on the misaki and tamaki captures: the body skin draw samples exactly that texture.
 
 The texture has the UV layout of the costume prefix the character wears
 (KAS_ and MAR_ share one, HON_ has its own), taken here from char_costumes.csv.
 
+The skin shader's parameter row (gSkinMaterialParameterList) and SSS blur width
+come from the character's ChrMisc file (chrall type 8): row[0] = SkinSss[0],
+row[1] = Skin[4], row[4..7] = Skin[0..3], blur width = SkinSss[1].
+
 out\\models\\bodybase\\<code>.png
-out\\catalog\\bodybase.csv    row, code, layout, png
+out\\catalog\\bodybase.csv    row, code, layout, png, skin (5 floats), skin_sss (2 floats)
 """
 import collections
 import csv
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 import layout  # noqa: E402
 from bcdec import decode_dds, write_png  # noqa: E402
 from export_gltf import read_inflated  # noqa: E402
+from tmc import Block, cstr  # noqa: E402
 
 OUT_DIR = os.path.join(layout.MODELS, "bodybase")
 LAYOUTS = {"KAS": "KAS", "MAR": "KAS", "HON": "HON"}  # costume prefix -> skin UV layout
@@ -38,6 +43,22 @@ def wearer_layouts():
         if r["kind"] == "cos" and prefix in LAYOUTS:
             counts[r["char"]][LAYOUTS[prefix]] += 1
     return {row: c.most_common(1)[0][0] for row, c in counts.items()}
+
+
+def chr_misc(blob):
+    """ChrMisc parameter blocks: name -> floats. A KTGL root with one data entry per block and
+    a nested block holding their names (at entry + 0x11)."""
+    root = Block(blob, 0)
+    names = [cstr(blob, o + 0x11, 40) for o in Block(blob, root.nested).entries()]
+    starts = root.entries()
+    out = {}
+    for name, start, end in zip(names, starts, starts[1:] + [len(blob)]):
+        out[name] = struct.unpack_from("<%df" % ((end - start) // 4), blob, start)
+    return out
+
+
+def floats(values):
+    return " ".join("%.9g" % v for v in values)  # float32 exact
 
 
 def main():
@@ -65,11 +86,14 @@ def main():
         rgba, _fmt = decode_dds(blob[at:])
         png = os.path.join(OUT_DIR, code + ".png")
         write_png(png, rgba)
-        rows.append([row, code, layouts[row], layout.rel(png)])
-        print(row, code, layouts[row], rgba.shape[1], rgba.shape[0])
+        misc = next((index[h] for h in keys if h in index and index[h]["magic"] == "ChrMisc"), None)
+        params = chr_misc(read_inflated(misc)) if misc else {}
+        skin, sss = params.get("SkinParameters", ()), params.get("SkinSssParameters", ())
+        rows.append([row, code, layouts[row], layout.rel(png), floats(skin[:5]), floats(sss[:2])])
+        print(row, code, layouts[row], rgba.shape[1], rgba.shape[0], floats(skin[:5]), floats(sss[:2]))
     with open(os.path.join(layout.CATALOG, "bodybase.csv"), "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(["row", "code", "layout", "png"])
+        w.writerow(["row", "code", "layout", "png", "skin", "skin_sss"])
         w.writerows(rows)
     print("wrote bodybase.csv", len(rows))
 

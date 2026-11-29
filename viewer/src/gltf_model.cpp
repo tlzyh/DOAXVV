@@ -103,8 +103,11 @@ void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::pa
         mesh_names.push_back(mesh.name ? mesh.name : "");
         for (size_t p = 0; p < mesh.primitives_count; ++p) {
             int m = index_of(mesh.primitives[p].material, data->materials);
-            if (m >= 0)
-                materials[size_t(m)].meshes.push_back(int(i));
+            if (m < 0)
+                continue;
+            materials[size_t(m)].meshes.push_back(int(i));
+            if (mesh.primitives[p].indices)
+                materials[size_t(m)].index_count += uint32_t(mesh.primitives[p].indices->count);
         }
     }
 }

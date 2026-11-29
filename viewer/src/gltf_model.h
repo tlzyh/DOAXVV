@@ -36,6 +36,7 @@ struct ModelMaterial {
     std::vector<TextureRef> textures;
     std::vector<std::vector<float>> mtrcol;  // raw MtrCol rows
     std::vector<int> meshes;                 // meshes with a primitive of this material
+    uint32_t index_count = 0;                // over all its primitives
 
     const TextureRef* slot(int number) const;
 };

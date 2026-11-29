@@ -519,6 +519,8 @@ void select_character(AppState& app, int index) {
                                                                         : std::map<int, std::array<float, 3>>{});
     app.character.set_body_base(ch.body_base.empty() ? std::filesystem::path() : app.catalog.resolve(ch.body_base),
                                 ch.body_layout, *app.renderer);
+    if (app.scene.loaded())
+        app.scene.set_skin(ch.skin, ch.skin_sss, *app.renderer);
     load_part(app, PartRole::Costume, app.costume_glb);
     load_part(app, PartRole::Hair, app.hair_glb);
     load_part(app, PartRole::Face, ch.face_glb);

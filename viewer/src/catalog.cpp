@@ -94,12 +94,24 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
     CsvTable bases;
     std::string base_error;
     if (read_csv(catalog / "bodybase.csv", bases, base_error)) {
-        int b_row = bases.column("row"), b_layout = bases.column("layout"), b_png = bases.column("png");
+        int b_row = bases.column("row"), b_layout = bases.column("layout"), b_png = bases.column("png"),
+            b_skin = bases.column("skin"), b_sss = bases.column("skin_sss");
+        auto floats = [](const std::string& text) {
+            std::vector<float> out;
+            std::istringstream in(text);
+            for (float v; in >> v;)
+                out.push_back(v);
+            return out;
+        };
         for (auto& r : bases.rows)
             for (auto& ch : characters)
                 if (b_row >= 0 && ch.row == to_int(r[b_row])) {
                     ch.body_base = r[b_png];
                     ch.body_layout = r[b_layout];
+                    if (b_skin >= 0 && b_sss >= 0) {
+                        ch.skin = floats(r[b_skin]);
+                        ch.skin_sss = floats(r[b_sss]);
+                    }
                 }
     }
 

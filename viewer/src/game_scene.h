@@ -114,6 +114,9 @@ public:
     void set_pbs(GameMaterial& m, int pbs);
     void reset_lights();
     void fill_frame(GameFrameConstants& frame) const;
+    // the character's ChrMisc Skin (5 floats) and SkinSss (2 floats) into every skin parameter row;
+    // empty restores the captured rows
+    void set_skin(const std::vector<float>& skin, const std::vector<float>& sss, Renderer& renderer);
 
     std::filesystem::path dir;
     float yaw = 0;  // game world = rot_y(yaw) * character + origin
@@ -133,6 +136,8 @@ private:
     bool loaded_ = false;
     float tone_curve_[256]{};
     XMFLOAT4 bloom_offset_{}, bloom_scale_{}, sss_rate_{}, sss_blur_[4]{}, sss_kernel_[20]{};
+    XMFLOAT4 captured_sss_blur_[4]{};
+    std::string captured_skin_rows_;  // skin_materials.bin
     float bloom_weights_[8]{}, bloom_step_ = 1;
     std::map<std::string, std::map<std::string, GameMaterial>> captured_;  // glb -> material name
     GameMaterial templates_[int(GameFamily::Count)];

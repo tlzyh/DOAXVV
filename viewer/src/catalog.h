@@ -24,6 +24,7 @@ struct CharacterEntry {
     // own body skin color texture (bodybase.csv) and its UV layout: "KAS" (KAS_/MAR_ costumes) or "HON"
     std::string body_base;
     std::string body_layout;
+    std::vector<float> skin, skin_sss;  // ChrMisc Skin (5) and SkinSss (2), from bodybase.csv
 };
 
 struct CostumeEntry {

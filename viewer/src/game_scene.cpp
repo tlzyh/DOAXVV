@@ -244,7 +244,7 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
     const Json& sss = s["sss"];
     sss_rate_ = f4(sss["rate"]);
     for (int i = 0; i < 4; ++i)
-        sss_blur_[i] = f4(sss["blur_param"][size_t(i)]);
+        sss_blur_[i] = captured_sss_blur_[i] = f4(sss["blur_param"][size_t(i)]);
     for (int i = 0; i < 20; ++i)
         sss_kernel_[i] = f4(sss["kernel"][size_t(i)]);
 
@@ -261,6 +261,7 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
     }
     material_table = buffer_view(device, table, 144, false);
     skin_table = buffer_view(device, skin, 0, true);
+    captured_skin_rows_ = skin;
     ibl_diffuse = load_cube(device, dir / s["ibl"]["diffuse"].text, error);
     ibl_specular = load_cube(device, dir / s["ibl"]["specular"].text, error);
     if (!material_table || !skin_table || !ibl_diffuse || !ibl_specular) {
@@ -376,7 +377,7 @@ GameMaterial GameScene::parse_material(const Json& m) const {
 
 // Faces share one layout, but their material numbers differ (mis mtl0_0 is a blended overlay, kas
 // mtl0_0 the face skin), so a captured face's material is matched by its textures: same slot count,
-// then the same TMCL texture in slot 0 if there is one, then the same position among those.
+// then the same TMCL texture in slot 0 if there is one, then the closest size among those.
 const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial& mat, std::string& from) {
     const GltfModel& model = *part.model;
     if (mat.textures.empty() || face_paint(model, mat))
@@ -399,21 +400,38 @@ const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial&
                 return m.textures.size() == mat.textures.size() &&
                        (!by_texture || slot_texture(m, 0) == slot_texture(mat, 0));
             };
-            int rank = 0;
-            for (auto& m : model.materials) {
-                if (&m == &mat)
-                    break;
+            std::vector<const ModelMaterial*> group, candidates;
+            for (auto& m : model.materials)
                 if (same(m) && !face_paint(model, m))
-                    ++rank;
-            }
-            std::vector<const ModelMaterial*> candidates;
+                    group.push_back(&m);
             for (auto& m : ref.materials)
                 if (same(m) && !face_paint(ref, m) && mats.count(m.name))
                     candidates.push_back(&m);
-            if (!candidates.empty()) {
-                const ModelMaterial* pick = candidates[std::min(size_t(rank), candidates.size() - 1)];
-                from = glb + " " + pick->name;
-                return &mats.at(pick->name);
+            if (candidates.empty())
+                continue;
+            // skin, lips, tongue and teeth often share all textures and come in any order (tam: teeth,
+            // tongue, skin, lips); their sizes tell them apart (skin > 12k indices, teeth 4722, lips
+            // 1.2k..3.4k, tongue 336..1056), so the largest goes first, each to the closest free one
+            std::stable_sort(group.begin(), group.end(),
+                             [](const ModelMaterial* a, const ModelMaterial* b) { return a->index_count > b->index_count; });
+            auto distance = [](const ModelMaterial* a, const ModelMaterial* b) {
+                return std::abs(std::log(double(std::max(a->index_count, 1u)) / std::max(b->index_count, 1u)));
+            };
+            std::vector<char> used(candidates.size(), 0);
+            for (const ModelMaterial* m : group) {
+                int best = -1;
+                for (bool free_only : {true, false}) {
+                    for (int c = 0; c < int(candidates.size()); ++c)
+                        if ((!free_only || !used[c]) && (best < 0 || distance(m, candidates[c]) < distance(m, candidates[best])))
+                            best = c;
+                    if (best >= 0)
+                        break;
+                }
+                used[best] = 1;
+                if (m == &mat) {
+                    from = glb + " " + candidates[best]->name;
+                    return &mats.at(candidates[best]->name);
+                }
             }
         }
     }
@@ -521,6 +539,28 @@ void GameScene::set_pbs(GameMaterial& m, int index) {
 void GameScene::reset_lights() {
     for (int i = 0; i < 3; ++i)
         lights[i] = captured_lights[i];
+}
+
+// The capture holds the skin rows of the characters in its scene; which row a draw uses is in its
+// constants (gIDandFresnel.w), so every row gets the current character's values.
+void GameScene::set_skin(const std::vector<float>& skin, const std::vector<float>& sss, Renderer& renderer) {
+    std::string rows = captured_skin_rows_;
+    std::copy(std::begin(captured_sss_blur_), std::end(captured_sss_blur_), sss_blur_);
+    auto put = [&](size_t at, float v) { std::memcpy(rows.data() + at, &v, 4); };
+    for (size_t r = 0; r + 112 <= rows.size(); r += 112) {
+        if (skin.size() >= 5) {
+            put(r + 4, skin[4]);
+            for (int k = 0; k < 4; ++k)
+                put(r + 16 + 4 * k, skin[size_t(k)]);
+        }
+        if (sss.size() >= 2) {
+            put(r, sss[0]);
+            if (r / 112 < 4)
+                sss_blur_[r / 112].z = sss[1];
+        }
+    }
+    if (!rows.empty())
+        skin_table = buffer_view(renderer.device(), rows, 0, true);
 }
 
 void GameScene::fill_frame(GameFrameConstants& f) const {
