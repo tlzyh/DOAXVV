@@ -342,6 +342,9 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
     # (the flags miss some captured hair cards) and matches face materials against captured faces
     category = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(glb_path))))
     use_flags = category not in ("hair", "face")
+    # character pieces use the cloth shaders, whose only alpha test is t0.a < gHDRRate.x (= 0x50 / 255):
+    # with neither flag set nothing is cut, and slot 0 alpha is a mask (KAS_KHR_df_00_a stocking lace)
+    flags_only = category in ("costume", "accessory", "prop")
 
     def material_id(submesh):
         refs = tuple((ref.slot, ref.uv, ref.texture) for ref in submesh.textures)
@@ -367,6 +370,8 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
                     elif alpha_ref:
                         material["alphaMode"] = "MASK"
                         material["alphaCutoff"] = round(alpha_ref / 255.0, 6)
+                    elif flags_only:
+                        pass
                     elif has_holes and has_solid:
                         material["alphaMode"] = "MASK"
                         material["alphaCutoff"] = 0.5
