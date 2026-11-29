@@ -156,12 +156,13 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
     part.glb = glb;
     part.model = model;
     part.hidden.assign(model->primitives.size(), 0);
-    // every face also has an untextured shadow proxy, not always named so (NYO_face_00 WGT_face1)
+    // untextured submeshes (no UVs either) are shadow / collision proxies the game draws only into depth:
+    // every face's shadow model, not always named so (NYO_face_00 WGT_face1), AZS_hair_00 *cs_backhair_mm,
+    // small pieces inside costume objects
     for (size_t i = 0; i < model->primitives.size(); ++i) {
         const ModelPrimitive& prim = model->primitives[i];
         part.hidden[i] = hidden_by_default(model->mesh_names[prim.mesh]) ||
-                         (role == PartRole::Face && prim.material >= 0 &&
-                          model->materials[prim.material].textures.empty());
+                         (prim.material >= 0 && model->materials[prim.material].textures.empty());
     }
     // costumes with WGT_A / WGT_B (... WGT_F) carry several looks of the same pieces (KAS_KAS_bi_02_a: blue
     // with gloves, black with bare arms); the game picks one, the TMC has no flag for which
