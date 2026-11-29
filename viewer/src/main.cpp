@@ -102,9 +102,12 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
                      int(m.images.size()), textured, m.bounds_min[0], m.bounds_min[1], m.bounds_min[2],
                      m.bounds_max[0], m.bounds_max[1], m.bounds_max[2]);
     }
-    std::fprintf(f, "motion set %d, banks %d, clips %d, clip %d frames %d, frame %.1f\n", app.motion_set,
-                 int(character.banks().size()), int(character.clip_count()), app.clip,
-                 character.clip_count() ? character.clip_frames(size_t(app.clip)) : 0, app.frame);
+    std::fprintf(f, "motion set %d, banks %d, clips %d, clip id %d frames %d, frame %.1f\n", app.motion_set,
+                 int(character.banks().size()), int(character.clip_ids().size()), app.clip,
+                 character.has_motion() ? character.clip_frames(app.clip) : 0, app.frame);
+    for (auto& b : character.banks())
+        std::fprintf(f, "bank %s %s: clip index %d\n", b.hash.substr(0, 12).c_str(),
+                     b.file->banks[b.bank].root.c_str(), character.clip_index(b, app.clip));
     std::fprintf(f, "body scale %s, %d bones:", character.use_body_scale ? "on" : "off",
                  int(character.body_scale().size()));
     for (auto& [name, s] : character.body_scale())
@@ -151,7 +154,8 @@ int main(int argc, char** argv) {
     bool force_renderdoc = false;
     // --screenshot renders a few frames, writes the BMP plus a .txt report and exits (for scripted checks)
     fs::path screenshot;
-    int start_row = 10, start_motion = -1, start_clip = 0, start_debug = 0, shot_frames = 20;
+    // --clip is a clip id; without it the motion set's own clip (motion_clips.csv) plays
+    int start_row = 10, start_motion = -1, start_clip = -1, start_debug = 0, shot_frames = 20;
     float start_frame = 0, start_fov = 0, start_wet = -1;
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true;
@@ -282,7 +286,8 @@ int main(int argc, char** argv) {
                     part.hidden[p] = 1;
             }
     }
-    app.clip = start_clip;
+    if (start_clip >= 0)
+        app.clip = start_clip;
     app.frame = start_frame;
     if (start_motion >= 0)
         frame_camera(app);
@@ -347,16 +352,15 @@ int main(int argc, char** argv) {
                 reload_all_shaders(app);
         }
 
-        int clips = int(app.character.clip_count());
-        if (clips > 0) {
-            app.clip = std::clamp(app.clip, 0, clips - 1);
-            int frames = app.character.clip_frames(size_t(app.clip));
+        bool moving = app.character.has_motion();
+        if (moving) {
+            int frames = app.character.clip_frames(app.clip);
             if (app.playing && frames > 1) {
                 app.frame += dt * app.fps * app.speed;
                 app.frame = std::fmod(app.frame, float(frames - 1));
             }
         }
-        app.character.pose(size_t(std::max(app.clip, 0)), app.frame, app.animate && clips > 0);
+        app.character.pose(app.clip, app.frame, app.animate && moving);
 
         const CameraState& cam = app.camera;
         XMVECTOR eye = camera_eye(cam);

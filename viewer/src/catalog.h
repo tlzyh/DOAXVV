@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -43,7 +44,14 @@ struct MotionSet {
     int row = 0;
     std::string id;
     std::vector<MotionBankRef> banks;
+    // from motion_clips.csv (tools\motion_clips.py): clip id the game plays, the one after it (-1 = none)
+    int clip = -1, next = -1;
+    bool clip_missing = false;  // the body bank has no clip of that id
+    std::string program;        // the motion script, hex words
 };
+
+// clip id -> clip index, one map per bank of a char_dat file (clip_keys.csv)
+using ClipKeys = std::vector<std::map<uint32_t, int>>;
 
 class Catalog {
 public:
@@ -54,6 +62,7 @@ public:
     std::map<int, std::vector<CostumeEntry>> costumes;  // by character row
     std::map<int, std::vector<MotionSet>> motion_sets;  // by character row
     std::map<std::string, std::string> motion_files;    // char_dat hash -> path relative to the out folder
+    std::map<std::string, ClipKeys> clip_keys;          // char_dat hash -> per bank clip lookup
     // chr_data scale rows (out\chr_data\scale.csv): char_id -> body part number -> x, y, z scale
     std::map<int, std::map<int, std::array<float, 3>>> body_scales;
 

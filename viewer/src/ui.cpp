@@ -39,7 +39,7 @@ void load_part(AppState& app, PartRole role, const std::string& glb) {
 }
 
 void select_motion(AppState& app, int index) {
-    bool had_motion = app.character.clip_count() > 0;
+    bool had_motion = app.character.has_motion();
     app.motion_set = index;
     app.clip = 0;
     app.frame = 0;
@@ -55,11 +55,13 @@ void select_motion(AppState& app, int index) {
     for (auto& b : set.banks)
         banks.push_back({b.hash, b.kind});
     std::string error;
-    if (!app.character.set_motion(banks, app.catalog.motion_files, app.catalog.out_dir, error))
+    if (!app.character.set_motion(banks, app.catalog.motion_files, app.catalog.clip_keys, app.catalog.out_dir, error))
         app.status = error.empty() ? "这个动作组里没有身体、手、表情或胸部动作" : error;
     else
         app.status = error;
-    if (had_motion != (app.character.clip_count() > 0))
+    std::vector<int> ids = app.character.clip_ids();
+    app.clip = set.clip >= 0 ? set.clip : ids.empty() ? 0 : ids.front();
+    if (had_motion != app.character.has_motion())
         frame_camera(app);
 }
 
@@ -162,11 +164,37 @@ void motion_panel(AppState& app) {
                 select_motion(app, i);
         }
     ImGui::EndChild();
-    int clips = int(app.character.clip_count());
-    if (clips > 0) {
-        if (ImGui::SliderInt("剪辑", &app.clip, 0, clips - 1))
-            app.frame = 0;
-        int frames = app.character.clip_frames(size_t(app.clip));
+    if (app.character.has_motion()) {
+        const MotionSet* set = app.motion_set >= 0 ? &sets[size_t(app.motion_set)] : nullptr;
+        int game_clip = set ? set->clip : -1;
+        std::vector<int> ids = app.character.clip_ids();
+        const LoadedBank* body = nullptr;
+        for (auto& b : app.character.banks())
+            if (b.kind == BankKind::Body && !body)
+                body = &b;
+        auto clip_label = [&](int id) {
+            char text[96];
+            int index = body ? app.character.clip_index(*body, id) : id;
+            std::snprintf(text, sizeof(text), "%d  (第 %d 个, %d 帧)%s", id, index, app.character.clip_frames(id),
+                          id == game_clip ? "  游戏默认" : "");
+            return std::string(text);
+        };
+        if (ImGui::BeginCombo("剪辑", clip_label(app.clip).c_str())) {
+            for (int id : ids)
+                if (ImGui::Selectable(clip_label(id).c_str(), id == app.clip)) {
+                    app.clip = id;
+                    app.frame = 0;
+                }
+            ImGui::EndCombo();
+        }
+        if (set && set->clip_missing)
+            ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "游戏要的剪辑 %d 不在本地身体库里", set->clip);
+        if (set && set->clip >= 0) {
+            ImGui::TextDisabled("游戏剪辑 %d, 之后接 %d", set->clip, set->next);
+            if (ImGui::IsItemHovered() && !set->program.empty())
+                ImGui::SetTooltip("动作脚本: %s", set->program.c_str());
+        }
+        int frames = app.character.clip_frames(app.clip);
         ImGui::SliderFloat("帧", &app.frame, 0, float(std::max(frames, 1)), "%.1f");
         ImGui::Text("%d 帧, %.2f 秒 @ %.0f fps", frames, frames / app.fps, app.fps);
         if (ImGui::Button(app.playing ? "暂停 (空格)" : "播放 (空格)"))
@@ -539,7 +567,7 @@ void select_character(AppState& app, int index) {
 void frame_camera(AppState& app) {
     // bone positions of all parts: vertex bounds of the face and hair are in their own space.
     // The bind pose has the hips at the origin; motions stand the character on y = 0.
-    app.character.pose(size_t(std::max(app.clip, 0)), app.frame, app.animate && app.character.clip_count() > 0);
+    app.character.pose(app.clip, app.frame, app.animate && app.character.has_motion());
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     for (auto& s : app.character.skeleton())
         for (int c = 0; c < 3; ++c) {

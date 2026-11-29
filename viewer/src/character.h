@@ -2,6 +2,7 @@
 // posed by the banks of one official motion set (阶段总结.md 4.1, 10.4, 10.6).
 #pragma once
 
+#include "catalog.h"
 #include "gltf_model.h"
 #include "motion.h"
 
@@ -37,6 +38,7 @@ struct LoadedBank {
     std::shared_ptr<MotionFile> file;
     size_t bank = 0;
     BankKind kind = BankKind::Other;
+    const std::map<uint32_t, int>* keys = nullptr;  // clip id -> clip index, null without clip_keys.csv
 };
 
 struct BoneSegment {
@@ -62,12 +64,17 @@ public:
 
     // hashes + kinds of one motion_sets.csv row; banks whose kind the viewer cannot place are skipped
     bool set_motion(const std::vector<std::pair<std::string, std::string>>& banks,
-                    const std::map<std::string, std::string>& motion_files, const std::filesystem::path& out_dir,
+                    const std::map<std::string, std::string>& motion_files,
+                    const std::map<std::string, ClipKeys>& clip_keys, const std::filesystem::path& out_dir,
                     std::string& error);
     void clear_motion() { banks_.clear(); }
     const std::vector<LoadedBank>& banks() const { return banks_; }
-    size_t clip_count() const;
-    int clip_frames(size_t clip) const;  // longest bank of that clip
+    bool has_motion() const { return !banks_.empty(); }
+    // Clips are chosen by clip id, as the game's motion scripts do: every bank maps the id to its own
+    // clip index, falling back to id 0 and then to its first clip (face banks lack most body ids).
+    std::vector<int> clip_ids() const;  // ids of the body bank (or the first bank)
+    int clip_index(const LoadedBank& bank, int id) const;
+    int clip_frames(int id) const;  // longest bank of that clip
 
     // body shape of the character (chr_data scale rows: body part number -> x, y, z); applies to the
     // costume skeleton only, the game attaches face and hair without it
@@ -79,7 +86,7 @@ public:
     // used on costumes of the same layout only. Empty png clears it.
     void set_body_base(const std::filesystem::path& png, const std::string& layout, Renderer& renderer);
 
-    void pose(size_t clip, float frame, bool animate);
+    void pose(int clip_id, float frame, bool animate);
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
     // fills joint matrices and draw items for the current pose; wet > 0 mixes wet cloth towards its wet look

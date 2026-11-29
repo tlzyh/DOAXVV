@@ -7,6 +7,7 @@
                                                      not at its current path, e.g. new or renamed files)
   python tools\\export_gltf.py --name KAS_MIS_za_16_a --motion fe23605cfac8 --clip 1 [--fps 60]
   python tools\\export_gltf.py --name KAS_MIS_za_16_a --name 3dfbeda0 --motion fe23605cfac8:1 --motion 0f64ff100d53:5
+  python tools\\export_gltf.py --name KAS_MIS_za_16_a --char mis --set 2   (the clip the game plays for motion 2)
 
 Each model becomes out\\models\\<category>\\<group>\\<name>.glb with its textures
 decoded to <name>_tex\\NN.png next to it, NN being the texture's order in the TMCL
@@ -28,7 +29,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 from bcdec import dds_depth, decode_dds, write_png
 from decrypt import inflate_all
-from motion import euler_to_quat, hemisphere, motions, quat_mul, quat_rotate
+from motion import Motion, clip_lookup, euler_to_quat, hemisphere, motion_bases, motions, quat_mul, quat_rotate
 from tmc import Tmc, TmclView
 import layout
 
@@ -592,6 +593,40 @@ def add_partners(specs, char=None):
     return out
 
 
+def load_game_set(number, char, fps):
+    """The animation the game plays for mot row `number` of `char`: every body / face / hand / breast
+    bank of the row at the clip id of out\\catalog\\motion_clips.csv (tools\\motion_clips.py)."""
+    set_id = "%08x" % ((number << 16) | character_id(char))
+    clips_path = os.path.join(layout.CATALOG, "motion_clips.csv")
+    if not os.path.exists(clips_path):
+        raise SystemExit("run tools\\motion_clips.py first")
+    clip = next((r for r in csv.DictReader(open(clips_path, encoding="utf-8-sig")) if r["id"] == set_id), None)
+    row = next((r for r in csv.DictReader(open(os.path.join(layout.CATALOG, "motion_sets.csv"), encoding="utf-8-sig"))
+                if r["id"] == set_id), None)
+    if row is None or clip is None:
+        raise SystemExit("no mot row %s (motion %d of %s)" % (set_id, number, char))
+    clip_id = int(clip["clip"])
+    if clip["found"] == "no":
+        print("the body bank has no clip id %d; its banks fall back to clip id 0" % clip_id)
+    index = {r["hash"]: r for r in csv.DictReader(open(INDEX, encoding="utf-8")) if r["magic"] == "char_dat"}
+    chosen = []
+    for h, kind in zip(row["banks"].split(), row["kinds"].split()):
+        if kind not in ("body", "face", "hand", "breast") or h not in index:
+            continue
+        buf = read_inflated(index[h])
+        for base in motion_bases(buf):
+            motion = Motion(buf, base)
+            if motion.node_count <= 1:
+                continue
+            lookup = clip_lookup(buf, base)
+            c = lookup.get(clip_id, lookup.get(0, 0))
+            frames = motion.clip_frames(c) + 1
+            chosen.append((motion, motion.channels(np.arange(frames), c)))
+    if not chosen:
+        raise SystemExit("mot row %s has no body, face, hand or breast motion" % set_id)
+    return [("%s_%d_%d" % (char, number, clip_id), chosen, fps, None)]
+
+
 def load_animations(specs, default_clips, fps):
     """[(name, banks, fps, rig)]; the k-th clip of every --motion plays together as animation k."""
     per_spec = [load_bank_clips(spec, default_clips) for spec in specs]
@@ -672,11 +707,17 @@ def main():
     parser.add_argument("--paired", action="store_true",
                         help="also load the face / hand / breast motions the game plays with each body --motion "
                              "(chr_motion_sets.csv, else the clip-length guess in motion_sets.csv)")
-    parser.add_argument("--char", help="with --paired: character code (mis, kas, ...) or id whose mot table to use")
+    parser.add_argument("--char", help="with --paired / --set: character code (mis, kas, ...) or id whose mot table to use")
+    parser.add_argument("--set", type=int, help="with --char: motion number; plays every bank of that mot row at "
+                                                "the clip the game picks (out\\catalog\\motion_clips.csv)")
     args = parser.parse_args()
+    if args.set is not None and (not args.char or args.motion):
+        parser.error("--set needs --char and replaces --motion")
     if args.paired:
         args.motion = add_partners(args.motion, args.char)
     animations = load_animations(args.motion, args.clip, args.fps) if args.motion else None
+    if args.set is not None:
+        animations = load_game_set(args.set, args.char, args.fps)
     if animations and args.all:
         parser.error("--motion only works with --name")
     tmcs, tmcl = load_index()

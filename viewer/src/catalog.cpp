@@ -150,6 +150,33 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
     for (auto& r : mots.rows)
         motion_files[r[m_hash]] = r[m_file];
 
+    // optional: run tools\motion_clips.py
+    CsvTable keys, clips;
+    std::string clip_error;
+    if (read_csv(catalog / "clip_keys.csv", keys, clip_error)) {
+        int c_hash = keys.column("hash"), c_bank = keys.column("bank"), c_keys = keys.column("keys");
+        for (auto& r : keys.rows) {
+            ClipKeys& file = clip_keys[r[c_hash]];
+            size_t bank = size_t(to_int(r[c_bank]));
+            if (file.size() <= bank)
+                file.resize(bank + 1);
+            std::istringstream in(r[c_keys]);
+            for (std::string pair; in >> pair;) {
+                size_t colon = pair.find(':');
+                if (colon != std::string::npos)
+                    file[bank][uint32_t(std::stoul(pair.substr(0, colon)))] = to_int(pair.substr(colon + 1));
+            }
+        }
+    }
+    std::map<std::string, const std::vector<std::string>*> clip_of;
+    if (read_csv(catalog / "motion_clips.csv", clips, clip_error)) {
+        int m_id = clips.column("id");
+        for (auto& r : clips.rows)
+            clip_of[r[m_id]] = &r;
+    }
+    int c_clip = clips.column("clip"), c_next = clips.column("next"), c_found = clips.column("found"),
+        c_program = clips.column("program");
+
     int s_char = sets.column("char"), s_row = sets.column("row"), s_id = sets.column("id"),
         s_banks = sets.column("banks"), s_kinds = sets.column("kinds");
     for (auto& r : sets.rows) {
@@ -162,6 +189,14 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
             if (!(kinds >> kind))
                 kind = "?";
             set.banks.push_back({hash, kind});
+        }
+        auto clip = clip_of.find(set.id);
+        if (clip != clip_of.end()) {
+            const auto& c = *clip->second;
+            set.clip = to_int(c[c_clip]);
+            set.next = c[c_next].empty() ? -1 : to_int(c[c_next]);
+            set.clip_missing = c[c_found] == "no";
+            set.program = c[c_program];
         }
         motion_sets[to_int(r[s_char])].push_back(std::move(set));
     }

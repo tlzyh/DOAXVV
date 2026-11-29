@@ -186,7 +186,8 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
 
 bool Character::set_motion(const std::vector<std::pair<std::string, std::string>>& banks,
                            const std::map<std::string, std::string>& motion_files,
-                           const std::filesystem::path& out_dir, std::string& error) {
+                           const std::map<std::string, ClipKeys>& clip_keys, const std::filesystem::path& out_dir,
+                           std::string& error) {
     banks_.clear();
     for (auto& [hash, kind] : banks) {
         auto it = motion_files.find(hash);
@@ -203,26 +204,46 @@ bool Character::set_motion(const std::vector<std::pair<std::string, std::string>
                 continue;
             motion_cache_[hash] = file;
         }
+        auto keys = clip_keys.find(hash);
         for (size_t b = 0; b < file->banks.size(); ++b) {
             BankKind k = file->banks[b].kind;
             if (k == BankKind::Body || k == BankKind::Hand || k == BankKind::Face || k == BankKind::Breast)
-                banks_.push_back({hash, file, b, k});
+                banks_.push_back({hash, file, b, k,
+                                  keys != clip_keys.end() && b < keys->second.size() ? &keys->second[b] : nullptr});
         }
     }
     return !banks_.empty();
 }
 
-size_t Character::clip_count() const {
-    size_t n = 0;
-    for (auto& b : banks_)
-        n = std::max(n, b.file->banks[b.bank].clip_offsets.size());
-    return n;
+std::vector<int> Character::clip_ids() const {
+    if (banks_.empty())
+        return {};
+    auto body = std::find_if(banks_.begin(), banks_.end(), [](const LoadedBank& b) { return b.kind == BankKind::Body; });
+    const LoadedBank& bank = body != banks_.end() ? *body : banks_.front();
+    std::vector<int> ids;
+    if (bank.keys && !bank.keys->empty()) {
+        for (auto& [id, index] : *bank.keys)
+            ids.push_back(int(id));
+    } else {
+        for (size_t i = 0; i < bank.file->banks[bank.bank].clip_offsets.size(); ++i)
+            ids.push_back(int(i));
+    }
+    return ids;
 }
 
-int Character::clip_frames(size_t clip) const {
+int Character::clip_index(const LoadedBank& bank, int id) const {
+    if (!bank.keys || bank.keys->empty())
+        return id >= 0 && size_t(id) < bank.file->banks[bank.bank].clip_offsets.size() ? id : 0;
+    auto it = bank.keys->find(uint32_t(id));
+    if (it == bank.keys->end())
+        it = bank.keys->find(0);
+    return it != bank.keys->end() ? it->second : 0;
+}
+
+int Character::clip_frames(int id) const {
     int frames = 0;
     for (auto& b : banks_)
-        if (const MotionClip* c = b.file->clip(b.bank, clip))
+        if (const MotionClip* c = b.file->clip(b.bank, size_t(clip_index(b, id))))
             frames = std::max(frames, int(c->samples) - 1);
     return frames;
 }
@@ -306,7 +327,7 @@ void Character::forward(Part& part, const std::vector<int>& root_override, const
     }
 }
 
-void Character::pose(size_t clip, float frame, bool animate) {
+void Character::pose(int clip_id, float frame, bool animate) {
     Part* costume = part(PartRole::Costume);
     for (auto& p : parts_) {
         p.local.resize(p.model->nodes.size());
@@ -320,7 +341,7 @@ void Character::pose(size_t clip, float frame, bool animate) {
             std::vector<XMFLOAT4X4> rest = costume->world;
             for (auto& b : banks_)
                 if (b.kind != BankKind::Face)
-                    apply_bank(*costume, b, clip, frame, rest);
+                    apply_bank(*costume, b, size_t(clip_index(b, clip_id)), frame, rest);
         }
         forward(*costume, {}, nullptr, scaled);
     }
@@ -349,7 +370,7 @@ void Character::pose(size_t clip, float frame, bool animate) {
         if (animate)
             for (auto& b : banks_)
                 if (b.kind == BankKind::Face)
-                    apply_bank(p, b, clip, frame, p.world);
+                    apply_bank(p, b, size_t(clip_index(b, clip_id)), frame, p.world);
         forward(p, override_of, costume, false);
     }
 }

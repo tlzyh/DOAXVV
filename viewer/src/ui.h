@@ -62,7 +62,7 @@ struct AppState {
     char filter[64] = {};
 
     int motion_set = -1;
-    int clip = 0;
+    int clip = 0;  // clip id (motion_clips.csv), each bank maps it to its own clip index
     float frame = 0;
     bool playing = true;
     bool animate = true;

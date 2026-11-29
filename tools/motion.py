@@ -7,7 +7,9 @@ A motion is a char_dat block whose entries are
   [2] 0x20-byte meta
   [3] info: u32 at +8 = node count, name at +0x10 (the first node's name)
   [4] hierarchy (char_dat, one entry per node: parent, child count, children)
-  [5] clip lookup: 1024 buckets of (u32 name hash, clip index)
+  [5] clip lookup: u32 bucket count + 1, then buckets of (u32 clip id, i32 clip
+      index), empty = (0xffffffff, -1); clip ids are what the per-character
+      motion scripts ask for (tools\\motion_clips.py)
 Each node has 9 channels: translate xyz, rotate xyz (radians, applied x then
 y then z), scale xyz. Character motions drive the 21 bones MOT00_Hips ..
 MOT20_RightToe, which are nodes 0..20 of every body TMC.
@@ -294,18 +296,42 @@ def quat_rotate(q, v):
     return v + w * t + np.cross(u, t)
 
 
-def motions(buf, base=0):
-    """Yield every motion block below a char_dat block (depth-first)."""
+def motion_bases(buf, base=0):
+    """Offsets of every motion block below a char_dat block (depth-first), without decoding them."""
     if buf[base:base + 8] != b"char_dat":
         return
     segs = entries(buf, base)
     nested = [s for s in segs if s and buf[base + s:base + s + 8] == b"char_dat"]
     if len(segs) >= 5 and segs[3] and segs[4] and buf[base + segs[4]:base + segs[4] + 8] == b"char_dat" \
             and len(nested) == 1:
-        yield Motion(buf, base)
+        yield base
         return
     for s in nested:
-        yield from motions(buf, base + s)
+        yield from motion_bases(buf, base + s)
+
+
+def motions(buf, base=0):
+    """Yield every motion block below a char_dat block (depth-first)."""
+    for b in motion_bases(buf, base):
+        yield Motion(buf, b)
+
+
+def motion_name(buf, base):
+    info = base + entries(buf, base)[3]
+    return buf[info + 0x10:info + 0x50].split(b"\0")[0].decode("ascii", "replace")
+
+
+def clip_lookup(buf, base):
+    """Clip id -> clip index of a motion block (entry [5]); empty if it has none."""
+    segs = entries(buf, base)
+    if len(segs) <= 5 or not segs[5]:
+        return {}
+    table = base + segs[5]
+    count = u32(buf, table) - 1
+    if count <= 0 or table + 4 + 8 * count > len(buf):
+        return {}
+    pairs = struct.unpack_from("<%dI" % (2 * count), buf, table + 4)
+    return {pairs[i]: pairs[i + 1] for i in range(0, len(pairs), 2) if pairs[i + 1] != 0xFFFFFFFF}
 
 
 def main():
