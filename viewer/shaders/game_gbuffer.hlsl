@@ -1,5 +1,5 @@
 // G-buffer pixel shaders of the deferred character materials:
-// ps_cloth = ps_55b76df67077, ps_cloth_flat = ps_d0fb033099aa, ps_wet_cloth = ps_524852116c9f,
+// ps_cloth = ps_55b76df67077 (+ ps_e627c091ff75), ps_cloth_flat = ps_d0fb033099aa, ps_wet_cloth = ps_524852116c9f,
 // ps_skin = ps_c89ae5936261. The game writes view-space normals, these write world space.
 // RT0 albedo (sRGB), RT1 normal, RT2 specular mask + gloss, RT3 material id, RT4 sweat normal.
 #define GAME_MESH
@@ -27,10 +27,17 @@ GBuffer gbuffer(float3 albedo, float3 n, float4 spec)
 
 float3 material_color(float3 c) { return c * mul_color.rgb + add_color.rgb; }
 
+// ps_e627c091ff75 is ps_cloth with this test; the plain cloth passes have gHDRRate.x = 0
+float4 alpha_tested(float4 texel)
+{
+    clip(texel.a - hdr_rate.x);
+    return texel;
+}
+
 GBuffer ps_cloth(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
-    float3 albedo = material_color(sample_slot(tex0, p, 0).rgb);
+    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb);
     float3 n = apply_normal_map(f, sample_slot(tex1, p, 1).xyz);
     return gbuffer(albedo, n, sample_slot(tex2, p, 2));
 }
@@ -38,7 +45,7 @@ GBuffer ps_cloth(PSIn p, bool front : SV_IsFrontFace)
 GBuffer ps_cloth_flat(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
-    float3 albedo = material_color(sample_slot(tex0, p, 0).rgb);
+    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb);
     return gbuffer(albedo, f.n, sample_slot(tex1, p, 1));
 }
 
@@ -48,7 +55,7 @@ GBuffer ps_wet_cloth(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
     float4 wet = params[0];
-    float4 dry_tex = sample_slot(tex0, p, 0), wet_tex = sample_slot(tex1, p, 1);
+    float4 dry_tex = alpha_tested(sample_slot(tex0, p, 0)), wet_tex = sample_slot(tex1, p, 1);
     float3 albedo = material_color(wet_tex.rgb * wet.x + dry_tex.rgb * wet.y);
     float3 n = apply_normal_map(f, sample_slot(tex2, p, 2).xyz);
     float4 spec = float4(wet_tex.aaa, 1) * wet.x + float4(dry_tex.aaa, 1) * wet.y;

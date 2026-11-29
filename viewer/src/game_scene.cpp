@@ -506,6 +506,8 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
             p.constants.material_param.z = 1;
             p.constants.material_param.w = source.alpha_cutoff;
         }
+        if ((family == GameFamily::Cloth || family == GameFamily::ClothFlat) && source.alpha_mode == 1)
+            p.constants.hdr_rate.x = source.alpha_cutoff;
     }
     m.original = m.passes;
     m.original_pbs = m.pbs;

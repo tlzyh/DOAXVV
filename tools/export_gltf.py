@@ -319,10 +319,16 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
         return texture_ids[index]
 
     material_ids = {}
+    # hair and faces keep the texture guess: the viewer gives hair its own opaque + blended passes
+    # (the flags miss some captured hair cards) and matches face materials against captured faces
+    category = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(glb_path))))
+    use_flags = category not in ("hair", "face")
 
     def material_id(submesh):
         refs = tuple((ref.slot, ref.uv, ref.texture) for ref in submesh.textures)
-        key = (submesh.material, refs)
+        blend = use_flags and submesh.blend
+        alpha_ref = submesh.alpha_ref if use_flags and not blend else 0
+        key = (submesh.material, refs, blend, alpha_ref)
         if key in material_ids:
             return material_ids[key]
         material = {"name": "mtl%d_%d" % (submesh.material, len(material_ids)),
@@ -337,7 +343,12 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
                     material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": tid, "texCoord": uv}
                     # Skin alpha is a shading mask; overlays (lashes, brows) have no normal map in slot 2.
                     has_holes, has_solid = cutout.get(texture, (False, False))
-                    if has_holes and has_solid:
+                    if blend:
+                        material["alphaMode"] = "BLEND"
+                    elif alpha_ref:
+                        material["alphaMode"] = "MASK"
+                        material["alphaCutoff"] = round(alpha_ref / 255.0, 6)
+                    elif has_holes and has_solid:
                         material["alphaMode"] = "MASK"
                         material["alphaCutoff"] = 0.5
                     elif has_holes and not any(s == 2 for s, _u, _t in refs):

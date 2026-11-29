@@ -104,6 +104,10 @@ class Submesh:
         rel = struct.unpack_from("<%dI" % count, buf, off + 0x14)
         self.textures = [TexRef(buf, off + value) for value in rel]
         self.decl = u32(buf, off + 0x3C)
+        # 1: the game draws it in the forward alpha-blended pass, with the slot 0 alpha as opacity
+        self.blend = u32(buf, off + 0x48) == 1
+        # alpha test reference 0..255 (gHDRRate.x of the G-buffer pass), 0: no test
+        self.alpha_ref = u32(buf, off + 0x50)
         self.index_start, self.index_count, self.vertex_start, self.vertex_count = struct.unpack_from(
             "<4I", buf, off + 0x80)
         self.raw = list(struct.unpack_from("<36I", buf, off))

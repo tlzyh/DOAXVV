@@ -47,6 +47,7 @@ PBS_FIRST_ID = 260  # character material id = 256 + 4 + PBSMat index
 # (gSpecularVisibilityParam), reflection map (t1 at uv1), diffuse only
 FAMILIES = {
     "ps_55b76df67077": ("cloth", []),
+    "ps_e627c091ff75": ("cloth", []),  # cloth with the alpha test against gHDRRate.x
     "ps_d0fb033099aa": ("cloth_flat", []),
     "ps_524852116c9f": ("wet_cloth", []),
     "ps_c89ae5936261": ("skin", []),
