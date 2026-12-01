@@ -46,7 +46,9 @@ struct MotionSet {
     std::vector<MotionBankRef> banks;
     // from motion_clips.csv (tools\motion_clips.py): clip id the game plays, the one after it (-1 = none)
     int clip = -1, next = -1;
+    bool loop = false;          // the script loops the clip (d4)
     bool clip_missing = false;  // the body bank has no clip of that id
+    std::vector<std::pair<int, int>> faces;  // (frame, face clip id) expression changes (df)
     std::string program;        // the motion script, hex words
 };
 

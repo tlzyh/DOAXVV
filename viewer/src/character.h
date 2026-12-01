@@ -86,7 +86,9 @@ public:
     // used on costumes of the same layout only. Empty png clears it.
     void set_body_base(const std::filesystem::path& png, const std::string& layout, Renderer& renderer);
 
-    void pose(int clip_id, float frame, bool animate);
+    // face_id >= 0: expression clip id for the face banks (the script's df), played at face_frame
+    // (frames since that expression started); faces lacking it follow clip_id at frame
+    void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
     // fills joint matrices and draw items for the current pose; wet > 0 mixes wet cloth towards its wet look

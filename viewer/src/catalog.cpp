@@ -175,7 +175,7 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
             clip_of[r[m_id]] = &r;
     }
     int c_clip = clips.column("clip"), c_next = clips.column("next"), c_found = clips.column("found"),
-        c_program = clips.column("program");
+        c_program = clips.column("program"), c_loop = clips.column("loop"), c_faces = clips.column("faces");
 
     int s_char = sets.column("char"), s_row = sets.column("row"), s_id = sets.column("id"),
         s_banks = sets.column("banks"), s_kinds = sets.column("kinds");
@@ -197,6 +197,15 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
             set.next = c[c_next].empty() ? -1 : to_int(c[c_next]);
             set.clip_missing = c[c_found] == "no";
             set.program = c[c_program];
+            set.loop = c_loop >= 0 && c[c_loop] == "1";
+            if (c_faces >= 0) {
+                std::istringstream in(c[c_faces]);
+                for (std::string pair; in >> pair;) {
+                    size_t colon = pair.find(':');
+                    if (colon != std::string::npos)
+                        set.faces.push_back({to_int(pair.substr(0, colon)), to_int(pair.substr(colon + 1))});
+                }
+            }
         }
         motion_sets[to_int(r[s_char])].push_back(std::move(set));
     }

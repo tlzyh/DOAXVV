@@ -327,7 +327,7 @@ void Character::forward(Part& part, const std::vector<int>& root_override, const
     }
 }
 
-void Character::pose(int clip_id, float frame, bool animate) {
+void Character::pose(int clip_id, float frame, bool animate, int face_id, float face_frame) {
     Part* costume = part(PartRole::Costume);
     for (auto& p : parts_) {
         p.local.resize(p.model->nodes.size());
@@ -369,8 +369,11 @@ void Character::pose(int clip_id, float frame, bool animate) {
         }
         if (animate)
             for (auto& b : banks_)
-                if (b.kind == BankKind::Face)
-                    apply_bank(p, b, size_t(clip_index(b, clip_id)), frame, p.world);
+                if (b.kind == BankKind::Face) {
+                    bool scripted = face_id >= 0 && b.keys && b.keys->count(uint32_t(face_id));
+                    apply_bank(p, b, size_t(clip_index(b, scripted ? face_id : clip_id)), scripted ? face_frame : frame,
+                               p.world);
+                }
         forward(p, override_of, costume, false);
     }
 }

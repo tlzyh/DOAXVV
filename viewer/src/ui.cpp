@@ -43,6 +43,7 @@ void select_motion(AppState& app, int index) {
     app.motion_set = index;
     app.clip = 0;
     app.frame = 0;
+    app.face_override = -1;
     const CharacterEntry* ch = current_character(app);
     if (!ch || index < 0) {
         app.character.clear_motion();
@@ -63,6 +64,62 @@ void select_motion(AppState& app, int index) {
     app.clip = set.clip >= 0 ? set.clip : ids.empty() ? 0 : ids.front();
     if (had_motion != app.character.has_motion())
         frame_camera(app);
+}
+
+const MotionSet* current_motion_set(const AppState& app) {
+    const CharacterEntry* ch = current_character(app);
+    if (!ch || app.motion_set < 0)
+        return nullptr;
+    auto it = app.catalog.motion_sets.find(ch->row);
+    if (it == app.catalog.motion_sets.end() || app.motion_set >= int(it->second.size()))
+        return nullptr;
+    return &it->second[size_t(app.motion_set)];
+}
+
+int script_face(const AppState& app, int* start) {
+    if (app.face_override >= 0) {
+        if (start)
+            *start = 0;
+        return app.face_override;
+    }
+    const MotionSet* set = current_motion_set(app);
+    if (!app.follow_script || !set || app.clip != set->clip)
+        return -1;
+    int face = -1, from = -1;
+    for (auto& [frame, id] : set->faces)
+        if (frame <= app.frame && frame >= from)
+            from = frame, face = id;
+    if (start)
+        *start = from;
+    return face;
+}
+
+void pose_character(AppState& app) {
+    int start = 0;
+    int face = script_face(app, &start);
+    float face_frame = app.face_override >= 0 ? 0.0f : app.frame - float(start);
+    app.character.pose(app.clip, app.frame, app.animate && app.character.has_motion(), face, face_frame);
+}
+
+bool home_idle(AppState& app) {
+    constexpr int HOME_CLIP = 11, HOME_FACE = 7034;
+    const CharacterEntry* ch = current_character(app);
+    if (!ch)
+        return false;
+    auto has_home = [&] {
+        std::vector<int> ids = app.character.clip_ids();
+        return app.character.has_motion() && std::find(ids.begin(), ids.end(), HOME_CLIP) != ids.end();
+    };
+    int count = int(app.catalog.motion_sets[ch->row].size());
+    for (int i = 0; i < count && !has_home(); ++i)
+        select_motion(app, i);
+    if (!has_home())
+        return false;
+    app.clip = HOME_CLIP;
+    app.frame = 0;
+    app.face_override = HOME_FACE;
+    app.follow_script = false;
+    return true;
 }
 
 namespace {
@@ -150,6 +207,11 @@ void motion_panel(AppState& app) {
     ImGui::SameLine();
     if (ImGui::Button("绑定姿势"))
         select_motion(app, -1);
+    ImGui::SameLine();
+    if (ImGui::Button("主页待机") && !home_idle(app))
+        app.status = "这个角色的动作组里没有主页待机剪辑 11";
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("主页界面：身体剪辑 11 循环，表情固定 7034（海咲抓帧验证，不在动作脚本里）");
     ImGui::BeginChild("sets", ImVec2(0, 130), ImGuiChildFlags_Borders);
     ImGuiListClipper clipper;
     clipper.Begin(int(sets.size()));
@@ -184,13 +246,26 @@ void motion_panel(AppState& app) {
                 if (ImGui::Selectable(clip_label(id).c_str(), id == app.clip)) {
                     app.clip = id;
                     app.frame = 0;
+                    app.face_override = -1;
                 }
             ImGui::EndCombo();
+        }
+        if (app.face_override >= 0) {
+            ImGui::TextDisabled("固定表情 %d", app.face_override);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("取消"))
+                app.face_override = -1;
         }
         if (set && set->clip_missing)
             ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "游戏要的剪辑 %d 不在本地身体库里", set->clip);
         if (set && set->clip >= 0) {
-            ImGui::TextDisabled("游戏剪辑 %d, 之后接 %d", set->clip, set->next);
+            ImGui::Checkbox("按游戏脚本", &app.follow_script);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("表情按脚本的 df 切换；不循环的动作播完接下一个剪辑");
+            int face = script_face(app);
+            ImGui::TextDisabled("游戏剪辑 %d, %s, 表情 %s", set->clip,
+                                set->loop ? "循环" : ("之后接 " + std::to_string(set->next)).c_str(),
+                                face >= 0 ? std::to_string(face).c_str() : "-");
             if (ImGui::IsItemHovered() && !set->program.empty())
                 ImGui::SetTooltip("动作脚本: %s", set->program.c_str());
         }
@@ -567,7 +642,7 @@ void select_character(AppState& app, int index) {
 void frame_camera(AppState& app) {
     // bone positions of all parts: vertex bounds of the face and hair are in their own space.
     // The bind pose has the hips at the origin; motions stand the character on y = 0.
-    app.character.pose(app.clip, app.frame, app.animate && app.character.has_motion());
+    pose_character(app);
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     for (auto& s : app.character.skeleton())
         for (int c = 0; c < 3; ++c) {

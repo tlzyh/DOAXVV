@@ -105,9 +105,13 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
     std::fprintf(f, "motion set %d, banks %d, clips %d, clip id %d frames %d, frame %.1f\n", app.motion_set,
                  int(character.banks().size()), int(character.clip_ids().size()), app.clip,
                  character.has_motion() ? character.clip_frames(app.clip) : 0, app.frame);
-    for (auto& b : character.banks())
+    int face = script_face(app);
+    std::fprintf(f, "script face %d\n", face);
+    for (auto& b : character.banks()) {
+        bool scripted = b.kind == BankKind::Face && face >= 0 && b.keys && b.keys->count(uint32_t(face));
         std::fprintf(f, "bank %s %s: clip index %d\n", b.hash.substr(0, 12).c_str(),
-                     b.file->banks[b.bank].root.c_str(), character.clip_index(b, app.clip));
+                     b.file->banks[b.bank].root.c_str(), character.clip_index(b, scripted ? face : app.clip));
+    }
     std::fprintf(f, "body scale %s, %d bones:", character.use_body_scale ? "on" : "off",
                  int(character.body_scale().size()));
     for (auto& [name, s] : character.body_scale())
@@ -158,7 +162,7 @@ int main(int argc, char** argv) {
     int start_row = 10, start_motion = -1, start_clip = -1, start_debug = 0, shot_frames = 20;
     float start_frame = 0, start_fov = 0, start_wet = -1;
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
-    bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true;
+    bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true, start_home = false;
     CameraState camera;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -210,6 +214,8 @@ int main(int argc, char** argv) {
             show_skeleton = true;
         else if (arg == "--no-body-scale")
             body_scale = false;
+        else if (arg == "--home")
+            start_home = true;
     }
 
     AppState app;
@@ -286,10 +292,12 @@ int main(int argc, char** argv) {
                     part.hidden[p] = 1;
             }
     }
+    if (start_home && !home_idle(app))
+        app.status = "--home: no motion set of this character has clip 11";
     if (start_clip >= 0)
         app.clip = start_clip;
     app.frame = start_frame;
-    if (start_motion >= 0)
+    if (start_motion >= 0 || start_home)
         frame_camera(app);
     app.view.debug_mode = start_debug;
     app.view.skeleton = show_skeleton;
@@ -357,10 +365,17 @@ int main(int argc, char** argv) {
             int frames = app.character.clip_frames(app.clip);
             if (app.playing && frames > 1) {
                 app.frame += dt * app.fps * app.speed;
-                app.frame = std::fmod(app.frame, float(frames - 1));
+                const MotionSet* set = current_motion_set(app);
+                if (app.frame >= float(frames - 1) && app.follow_script && set && app.clip == set->clip &&
+                    !set->loop && set->next >= 0 && set->next != set->clip) {
+                    app.clip = set->next;
+                    app.frame = 0;
+                } else {
+                    app.frame = std::fmod(app.frame, float(frames - 1));
+                }
             }
         }
-        app.character.pose(app.clip, app.frame, app.animate && moving);
+        pose_character(app);
 
         const CameraState& cam = app.camera;
         XMVECTOR eye = camera_eye(cam);

@@ -10,16 +10,24 @@ one, shared by the rows of their big common body bank) or the generic one
   +0xa8 u32  offset of the script table: u64 offset per motion number
   +0xc0 u32  offset of the clip table: u32 clip id per motion number (= script end)
   both tables have (clip table - script table) / 8 entries, indexed by motion number
-A script is a list of u32 opcodes with their arguments, ending in 0xffffffff:
+A script is a list of u32 opcodes, each followed by a fixed number of arguments
+(ARITY), ending in 0xffffffff:
   d1 <clip id> 1      play this clip (scripts of the common bank)
   112 1               play clip id 0 (scripts of dedicated banks)
   d3 <clip id>        clip to go on with afterwards (10 = idle)
-  d2 <frame>          later opcodes act from this frame on (df <id> = expression, ...)
-Clip ids are looked up in entry [5] of each bank (motion.clip_lookup); face banks
-often lack the body's id and the dedicated banks hold variants of clip id 0.
+  d4                  loop the clip
+  d2 <frame>          the following opcodes act from this frame of the clip on
+  df <clip id>        expression: clip id of the face bank
+Clip ids are looked up in entry [5] of each bank (motion.clip_lookup); the
+dedicated banks hold variants of clip id 0.
+
+ARITY was voted from the scripts themselves (the count after which the next word
+is an opcode again); with it 25623 of the 25636 scripts parse up to 0xffffffff.
+Opcodes seen fewer than ~20 times are guesses.
 
 Writes
-  out\\catalog\\motion_clips.csv  id, char, row, number, script, clip, next, found, program
+  out\\catalog\\motion_clips.csv  id, char, row, number, script, clip, next, loop, faces, found, program
+      loop: 1 if the script loops (d4); faces: "frame:face clip id ..." (df);
       found: yes / no (the body bank has no such clip id) / - (no body bank)
   out\\catalog\\clip_keys.csv     hash, bank, root, keys ("clip id:clip index ...")
 """
@@ -37,8 +45,19 @@ from motion import clip_lookup, motion_bases, motion_name  # noqa: E402
 
 SCRIPT_TYPE = "5"
 END = 0xFFFFFFFF
-PLAY, PLAY_FIRST, THEN = 0xD1, 0x112, 0xD3
-MAX_WORDS = 256
+PLAY, PLAY_FIRST, AT, THEN, LOOP, FACE = 0xD1, 0x112, 0xD2, 0xD3, 0xD4, 0xDF
+MAX_WORDS = 4096
+ARITY = {int(op, 16): int(n) for op, n in (t.split(":") for t in """
+    85:0 86:0 90:0 91:0 96:0 9b:0 9c:0 a0:9 a1:0 a2:0 a3:0 a4:0 a5:0 aa:0 ab:0 ac:0 ad:0 ae:0 af:0 b1:0
+    b3:0 b4:0 b5:0 b6:0 ba:0 be:0 bf:1 c0:0 c1:0 c2:0 c3:0 c4:0 c6:0 c8:0 c9:0 d1:2 d2:1 d3:1 d4:0 d6:0
+    d8:1 d9:0 da:1 dc:0 dd:2 de:3 df:1 e0:2 e1:1 e2:1 e3:1 e7:1 f0:0 f2:1 f4:0 f7:1 f8:1 fe:1 102:1 103:1
+    104:0 105:0 108:1 10a:1 10b:1 10c:1 112:1 119:1 123:1 124:1 125:2 127:0 128:0 129:0 12f:2 130:2 131:1
+    132:5 133:6 134:5 135:1 136:0 139:1 13a:1 13b:1 13c:1 13e:0 140:0 141:2 142:4 143:1 144:1 146:1 14d:1
+    152:6 156:2 157:1 158:0 159:0 15a:0 15e:1 15f:1 160:1 161:8 162:2 163:2 164:1 167:2 168:3 16f:0 170:2
+    171:0 172:1 173:6 174:7 175:0 176:3 178:0 179:0 17b:3 17d:0 17e:0 182:0 183:1 184:1 186:4 187:3 189:1
+    18a:1 18b:0 18c:0 18d:0 18e:0 18f:1 191:2 193:0 194:2 195:1 196:2 198:2 19c:1 19d:7 19e:0 1a1:1 1a2:3
+    1a3:0 1a4:0 1a6:2 1a7:0 1a9:2 1ab:1 1ad:0 1ae:1 1b1:0 1b3:3 1b4:1 1c1:1 1c2:1 1c3:0 1cb:1 1cc:2 1cd:2
+    1ce:2 1d0:6 1f4:1""".split())}
 
 
 def script_table(buf):
@@ -50,25 +69,35 @@ def script_table(buf):
 
 
 def program(buf, offsets, number):
-    """Script words of one motion number (up to the next script, without trailing padding)."""
-    start = offsets[number]
-    later = [o for o in offsets if o > start]
-    stop = min(min(later) if later else len(buf), start + 4 * MAX_WORDS)
-    words = list(struct.unpack_from("<%dI" % ((stop - start) // 4), buf, start))
-    if END in words:
-        words = words[:words.index(END) + 1]
-    while words and words[-1] == 0:
-        words.pop()
-    return words
+    """[(opcode, args)] of one motion number's script, up to 0xffffffff or an unknown opcode."""
+    pos = offsets[number]
+    stop = min(len(buf), pos + 4 * MAX_WORDS)
+    out = []
+    while pos + 4 <= stop:
+        op = struct.unpack_from("<I", buf, pos)[0]
+        if op not in ARITY:
+            break
+        n = ARITY[op]
+        out.append((op, struct.unpack_from("<%dI" % n, buf, pos + 4)))
+        pos += 4 + 4 * n
+    return out
 
 
-def clip_of(words):
-    """(clip id, next clip id or None) from the head of a script."""
-    if not words:
-        return 0, None
-    clip, at = (words[1], 3) if words[0] == PLAY and len(words) > 1 else (0, 2)
-    then = words[at + 1] if len(words) > at + 1 and words[at] == THEN else None
-    return clip, then
+def summary(instructions):
+    """(clip id, next clip id or None, loops, [(frame, face clip id)])."""
+    clip, then, loop, faces, frame = None, None, False, [], 0
+    for op, args in instructions:
+        if op == PLAY and clip is None:
+            clip = args[0]
+        elif op == THEN and then is None:
+            then = args[0]
+        elif op == LOOP:
+            loop = True
+        elif op == AT:
+            frame = args[0]
+        elif op == FACE:
+            faces.append((frame, args[0]))
+    return clip or 0, then, loop, faces
 
 
 def bank_keys(row):
@@ -122,20 +151,22 @@ def main():
                 buf = read_inflated(index[h])
                 scripts[h] = (buf,) + script_table(buf)
             buf, clips, offsets = scripts[h]
-            words = program(buf, offsets, number) if number < len(offsets) else []
-            found.append((h, words))
-        found.sort(key=lambda f: not (f[1] and f[1][0] == PLAY))
-        script, words = found[0] if found else ("", [])
-        clip, then = clip_of(words)
+            found.append((h, program(buf, offsets, number) if number < len(offsets) else []))
+        found.sort(key=lambda f: not (f[1] and f[1][0][0] == PLAY))
+        script, instructions = found[0] if found else ("", [])
+        clip, then, loop, faces = summary(instructions)
+        words = [w for op, args in instructions for w in (op,) + args]
         body = [h for h, k in zip(hashes, kinds) if k == "body" and h in keys]
         lookup = next((lk for root, lk in keys[body[0]] if root == "MOT00_Hips"), {}) if body else None
         state = "-" if lookup is None else "yes" if clip in lookup else "no"
         stats[state] = stats.get(state, 0) + 1
         out.append({"id": r["id"], "char": r["char"], "row": r["row"], "number": number, "script": script,
-                    "clip": clip, "next": "" if then is None else then, "found": state,
+                    "clip": clip, "next": "" if then is None else then, "loop": int(loop),
+                    "faces": " ".join("%d:%d" % f for f in faces), "found": state,
                     "program": " ".join("%x" % v for v in words)})
     with open(os.path.join(layout.CATALOG, "motion_clips.csv"), "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, ("id", "char", "row", "number", "script", "clip", "next", "found", "program"))
+        w = csv.DictWriter(fh, ("id", "char", "row", "number", "script", "clip", "next", "loop", "faces", "found",
+                                "program"))
         w.writeheader()
         w.writerows(out)
     print("rows", len(out), "body clip found:", stats)

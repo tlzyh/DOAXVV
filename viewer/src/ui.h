@@ -66,6 +66,9 @@ struct AppState {
     float frame = 0;
     bool playing = true;
     bool animate = true;
+    // 按游戏脚本: script expressions (df) and, for scripts that do not loop, going on with their next clip (d3)
+    bool follow_script = true;
+    int face_override = -1;  // fixed expression (face clip id) instead of the script's, -1 = none
     float speed = 1.0f;
     float fps = 60.0f;
 
@@ -84,6 +87,15 @@ void select_character(AppState& app, int index);
 void load_part(AppState& app, PartRole role, const std::string& glb);
 // index into the character's motion_sets list, -1 = bind pose
 void select_motion(AppState& app, int index);
+const MotionSet* current_motion_set(const AppState& app);
+// the script's expression at the current frame (face clip id, -1 = none) and the frame it started at
+int script_face(const AppState& app, int* start = nullptr);
+// poses the character at the current clip and frame, with the script's expression
+void pose_character(AppState& app);
+// 主页待机, what the home screen plays (captured on Misaki, 阶段总结.md 10.6.1): body clip 11 looping
+// and the static expression 7034, neither in the motion scripts. Loads the first motion set whose
+// banks have clip 11 if the current one has not; false if none has.
+bool home_idle(AppState& app);
 // fits the costume's bind-pose bounds into view
 void frame_camera(AppState& app);
 void draw_ui(AppState& app);

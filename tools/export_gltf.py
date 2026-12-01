@@ -608,8 +608,9 @@ def load_game_set(number, char, fps):
     clip_id = int(clip["clip"])
     if clip["found"] == "no":
         print("the body bank has no clip id %d; its banks fall back to clip id 0" % clip_id)
+    faces = [tuple(int(v) for v in f.split(":")) for f in clip.get("faces", "").split()]
     index = {r["hash"]: r for r in csv.DictReader(open(INDEX, encoding="utf-8")) if r["magic"] == "char_dat"}
-    chosen = []
+    chosen, face_banks = [], []
     for h, kind in zip(row["banks"].split(), row["kinds"].split()):
         if kind not in ("body", "face", "hand", "breast") or h not in index:
             continue
@@ -619,9 +620,24 @@ def load_game_set(number, char, fps):
             if motion.node_count <= 1:
                 continue
             lookup = clip_lookup(buf, base)
+            if kind == "face" and faces:
+                face_banks.append((motion, lookup))
+                continue
             c = lookup.get(clip_id, lookup.get(0, 0))
             frames = motion.clip_frames(c) + 1
             chosen.append((motion, motion.channels(np.arange(frames), c)))
+    # script expressions: at each frame the latest df at or before it, sampled from when it started
+    length = max((len(ch) for _m, ch in chosen), default=1)
+    for motion, lookup in face_banks:
+        fallback = lookup.get(clip_id, lookup.get(0, 0))
+        out = np.empty((length, motion.node_count, 9))
+        for f in range(length):
+            start, face = max(((s, i) for s, i in faces if s <= f), default=(0, None))
+            if face in lookup:
+                out[f] = motion.channels(np.array([f - start]), lookup[face])[0]
+            else:
+                out[f] = motion.channels(np.array([f]), fallback)[0]
+        chosen.append((motion, out))
     if not chosen:
         raise SystemExit("mot row %s has no body, face, hand or breast motion" % set_id)
     return [("%s_%d_%d" % (char, number, clip_id), chosen, fps, None)]
