@@ -30,6 +30,9 @@ struct ViewSettings {
 
 enum class RenderMode { Simple, Game };
 
+// 手型: the motion's own hand banks, fixed shapes of the hand shape file, or the bind pose
+enum class HandMode { Follow, Fixed, Bind };
+
 // game render mode: lights and post-processing of a RenderDoc capture (阶段总结.md 14)
 struct GameView {
     int debug_view = GameFinal;
@@ -73,6 +76,10 @@ struct AppState {
     bool pose_library = false;
     bool pose_named_only = false;
     char pose_filter[64] = {};
+    HandMode hand_mode = HandMode::Follow;
+    int hands[2] = {0, 0};   // left, right fixed shape
+    bool own_hands = false;  // the motion set has hand banks of its own (跟随动作)
+    bool scroll_to_selection = false;  // a ◀ ▶ button changed a list's selection
     float speed = 1.0f;
     float fps = 60.0f;
 
@@ -103,6 +110,8 @@ bool home_idle(AppState& app);
 // 姿势库: a clip of the generic pose bank (pose cards, 阶段总结.md 10.7) with the character's face bank,
 // the card's expression if it was matched, else 7031; false without pose_cards.csv or a face bank
 bool select_pose(AppState& app, int clip);
+// passes hand_mode and hands on to the character
+void apply_hands(AppState& app);
 // fits the costume's bind-pose bounds into view
 void frame_camera(AppState& app);
 void draw_ui(AppState& app);

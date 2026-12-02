@@ -91,9 +91,11 @@ public:
     // face_id >= 0: expression clip id for the face banks (the script's df), played at face_frame
     // (frames since that expression started); faces lacking it follow clip_id at frame
     void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
-    // static hand shapes (clip ids of the hand banks rooted at OPT_Hand_Left_Root / _Right_Root),
-    // -1 = the hand banks follow clip_id
+    // static hand shapes: clip ids of the hand shape file hand_shape_hash (banks OPT_Hand_Left_Root /
+    // _Right_Root), whose banks are used only then; -1 = the other hand banks follow clip_id
     int hand_shapes[2] = {-1, -1};
+    std::string hand_shape_hash;
+    bool hand_bind = false;  // skip all hand banks: fingers stay in the bind pose
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
     // fills joint matrices and draw items for the current pose; wet > 0 mixes wet cloth towards its wet look

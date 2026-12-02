@@ -341,12 +341,14 @@ void Character::pose(int clip_id, float frame, bool animate, int face_id, float 
             forward(*costume, {}, nullptr, scaled);
             std::vector<XMFLOAT4X4> rest = costume->world;
             for (auto& b : banks_) {
-                if (b.kind == BankKind::Face)
+                if (b.kind == BankKind::Face || (b.kind == BankKind::Hand && hand_bind))
                     continue;
                 int shape = -1;
                 if (b.kind == BankKind::Hand) {
                     const std::string& root = b.file->banks[b.bank].root;
                     shape = hand_shapes[root.find("Right") != std::string::npos ? 1 : 0];
+                    if ((shape >= 0) != (b.hash == hand_shape_hash))
+                        continue;
                 }
                 if (shape >= 0)
                     apply_bank(*costume, b, size_t(clip_index(b, shape)), 0, rest);
