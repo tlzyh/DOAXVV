@@ -52,6 +52,16 @@ struct MotionSet {
     std::string program;        // the motion script, hex words
 };
 
+// a pose card whose clip of the generic pose bank is known (pose_cards.csv, tools\pose_cards.py)
+struct PoseCard {
+    int item = 0;
+    std::string name;
+    int clip = 0;
+    int face = -1;  // expression clip id, -1 = not matched
+    int hands[2] = {0, 0};  // left, right hand shape (clip id of the hand shape file)
+    std::string source;
+};
+
 // clip id -> clip index, one map per bank of a char_dat file (clip_keys.csv)
 using ClipKeys = std::vector<std::map<uint32_t, int>>;
 
@@ -65,6 +75,10 @@ public:
     std::map<int, std::vector<MotionSet>> motion_sets;  // by character row
     std::map<std::string, std::string> motion_files;    // char_dat hash -> path relative to the out folder
     std::map<std::string, ClipKeys> clip_keys;          // char_dat hash -> per bank clip lookup
+    // generic pose bank and hand shapes (in no mot row) and the cards known to play one of its clips
+    std::string pose_bank, hand_bank;
+    std::vector<PoseCard> pose_cards;
+    int pose_card_count = 0;  // all cards of pose_cards.csv, with or without a clip
     // chr_data scale rows (out\chr_data\scale.csv): char_id -> body part number -> x, y, z scale
     std::map<int, std::map<int, std::array<float, 3>>> body_scales;
 

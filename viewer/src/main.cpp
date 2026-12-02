@@ -109,9 +109,20 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
     std::fprintf(f, "script face %d\n", face);
     for (auto& b : character.banks()) {
         bool scripted = b.kind == BankKind::Face && face >= 0 && b.keys && b.keys->count(uint32_t(face));
-        std::fprintf(f, "bank %s %s: clip index %d\n", b.hash.substr(0, 12).c_str(),
-                     b.file->banks[b.bank].root.c_str(), character.clip_index(b, scripted ? face : app.clip));
+        const std::string& root = b.file->banks[b.bank].root;
+        int shape = b.kind == BankKind::Hand ? character.hand_shapes[root.find("Right") != std::string::npos] : -1;
+        std::fprintf(f, "bank %s %s: clip index %d\n", b.hash.substr(0, 12).c_str(), root.c_str(),
+                     character.clip_index(b, shape >= 0 ? shape : scripted ? face : app.clip));
     }
+    std::fprintf(f, "hand shapes %d %d\n", character.hand_shapes[0], character.hand_shapes[1]);
+    if (Part* costume = character.part(PartRole::Costume))
+        for (const char* name : {"MOT05_LeftHand", "MOT11_RightHand"}) {
+            int node = costume->model->find_node(name);
+            if (node >= 0 && size_t(node) < costume->world.size()) {
+                const XMFLOAT4X4& w = costume->world[size_t(node)];
+                std::fprintf(f, "%s at %.3f %.3f %.3f\n", name, w._41, w._42, w._43);
+            }
+        }
     std::fprintf(f, "body scale %s, %d bones:", character.use_body_scale ? "on" : "off",
                  int(character.body_scale().size()));
     for (auto& [name, s] : character.body_scale())
@@ -159,7 +170,7 @@ int main(int argc, char** argv) {
     // --screenshot renders a few frames, writes the BMP plus a .txt report and exits (for scripted checks)
     fs::path screenshot;
     // --clip is a clip id; without it the motion set's own clip (motion_clips.csv) plays
-    int start_row = 10, start_motion = -1, start_clip = -1, start_debug = 0, shot_frames = 20;
+    int start_row = 10, start_motion = -1, start_clip = -1, start_pose = -1, start_debug = 0, shot_frames = 20;
     float start_frame = 0, start_fov = 0, start_wet = -1;
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true, start_home = false;
@@ -216,6 +227,8 @@ int main(int argc, char** argv) {
             body_scale = false;
         else if (arg == "--home")
             start_home = true;
+        else if (arg == "--pose" && has_value)
+            start_pose = std::atoi(argv[++i]);
     }
 
     AppState app;
@@ -294,10 +307,12 @@ int main(int argc, char** argv) {
     }
     if (start_home && !home_idle(app))
         app.status = "--home: no motion set of this character has clip 11";
+    if (start_pose >= 0 && !select_pose(app, start_pose))
+        app.status = "--pose: no pose_cards.csv or no face bank with expression 7031";
     if (start_clip >= 0)
         app.clip = start_clip;
     app.frame = start_frame;
-    if (start_motion >= 0 || start_home)
+    if (start_motion >= 0 || start_home || start_pose >= 0)
         frame_camera(app);
     app.view.debug_mode = start_debug;
     app.view.skeleton = show_skeleton;

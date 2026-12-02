@@ -205,7 +205,8 @@ bool Character::set_motion(const std::vector<std::pair<std::string, std::string>
             motion_cache_[hash] = file;
         }
         auto keys = clip_keys.find(hash);
-        for (size_t b = 0; b < file->banks.size(); ++b) {
+        size_t count = kind == "pose" ? std::min<size_t>(1, file->banks.size()) : file->banks.size();
+        for (size_t b = 0; b < count; ++b) {
             BankKind k = file->banks[b].kind;
             if (k == BankKind::Body || k == BankKind::Hand || k == BankKind::Face || k == BankKind::Breast)
                 banks_.push_back({hash, file, b, k,
@@ -339,9 +340,19 @@ void Character::pose(int clip_id, float frame, bool animate, int face_id, float 
         if (animate) {
             forward(*costume, {}, nullptr, scaled);
             std::vector<XMFLOAT4X4> rest = costume->world;
-            for (auto& b : banks_)
-                if (b.kind != BankKind::Face)
+            for (auto& b : banks_) {
+                if (b.kind == BankKind::Face)
+                    continue;
+                int shape = -1;
+                if (b.kind == BankKind::Hand) {
+                    const std::string& root = b.file->banks[b.bank].root;
+                    shape = hand_shapes[root.find("Right") != std::string::npos ? 1 : 0];
+                }
+                if (shape >= 0)
+                    apply_bank(*costume, b, size_t(clip_index(b, shape)), 0, rest);
+                else
                     apply_bank(*costume, b, size_t(clip_index(b, clip_id)), frame, rest);
+            }
         }
         forward(*costume, {}, nullptr, scaled);
     }

@@ -69,6 +69,10 @@ struct AppState {
     // 按游戏脚本: script expressions (df) and, for scripts that do not loop, going on with their next clip (d3)
     bool follow_script = true;
     int face_override = -1;  // fixed expression (face clip id) instead of the script's, -1 = none
+    // 姿势库: the generic pose bank is loaded instead of a motion set (motion_set = -1)
+    bool pose_library = false;
+    bool pose_named_only = false;
+    char pose_filter[64] = {};
     float speed = 1.0f;
     float fps = 60.0f;
 
@@ -96,6 +100,9 @@ void pose_character(AppState& app);
 // and the static expression 7034, neither in the motion scripts. Loads the first motion set whose
 // banks have clip 11 if the current one has not; false if none has.
 bool home_idle(AppState& app);
+// 姿势库: a clip of the generic pose bank (pose cards, 阶段总结.md 10.7) with the character's face bank,
+// the card's expression if it was matched, else 7031; false without pose_cards.csv or a face bank
+bool select_pose(AppState& app, int clip);
 // fits the costume's bind-pose bounds into view
 void frame_camera(AppState& app);
 void draw_ui(AppState& app);

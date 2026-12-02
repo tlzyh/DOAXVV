@@ -41,6 +41,8 @@ void load_part(AppState& app, PartRole role, const std::string& glb) {
 void select_motion(AppState& app, int index) {
     bool had_motion = app.character.has_motion();
     app.motion_set = index;
+    app.pose_library = false;
+    app.character.hand_shapes[0] = app.character.hand_shapes[1] = -1;
     app.clip = 0;
     app.frame = 0;
     app.face_override = -1;
@@ -119,6 +121,70 @@ bool home_idle(AppState& app) {
     app.frame = 0;
     app.face_override = HOME_FACE;
     app.follow_script = false;
+    return true;
+}
+
+namespace {
+
+constexpr int POSE_FACE = 7031;  // two of the three matched cards
+
+const PoseCard* pose_card(const AppState& app, int clip) {
+    for (auto& c : app.catalog.pose_cards)
+        if (c.clip == clip)
+            return &c;
+    return nullptr;
+}
+
+int pose_face(const AppState& app, int clip) {
+    const PoseCard* card = pose_card(app, clip);
+    return card && card->face >= 0 ? card->face : POSE_FACE;
+}
+
+// the card's captured hand shapes, else shape 0 (relaxed, two of the four cards) on both hands
+void pose_hands(AppState& app, int clip) {
+    const PoseCard* card = pose_card(app, clip);
+    for (int side = 0; side < 2; ++side)
+        app.character.hand_shapes[side] = card ? card->hands[side] : 0;
+}
+
+}  // namespace
+
+bool select_pose(AppState& app, int clip) {
+    const CharacterEntry* ch = current_character(app);
+    if (!ch || app.catalog.pose_bank.empty())
+        return false;
+    bool had_motion = app.character.has_motion();
+    if (!app.pose_library) {
+        std::string face;
+        for (auto& set : app.catalog.motion_sets[ch->row])
+            for (auto& b : set.banks)
+                if (b.kind == "face" && face.empty()) {
+                    auto keys = app.catalog.clip_keys.find(b.hash);
+                    if (keys != app.catalog.clip_keys.end() && !keys->second.empty() &&
+                        keys->second[0].count(POSE_FACE))
+                        face = b.hash;
+                }
+        if (face.empty())
+            return false;
+        std::vector<std::pair<std::string, std::string>> banks{{app.catalog.pose_bank, "pose"}, {face, "face"}};
+        if (!app.catalog.hand_bank.empty())
+            banks.push_back({app.catalog.hand_bank, "hand"});
+        std::string error;
+        if (!app.character.set_motion(banks, app.catalog.motion_files, app.catalog.clip_keys, app.catalog.out_dir,
+                                      error)) {
+            app.status = error;
+            return false;
+        }
+        app.status = error;
+        app.motion_set = -1;
+        app.pose_library = true;
+    }
+    app.clip = clip;
+    app.frame = 0;
+    app.face_override = pose_face(app, clip);
+    pose_hands(app, clip);
+    if (had_motion != app.character.has_motion())
+        frame_camera(app);
     return true;
 }
 
@@ -212,20 +278,60 @@ void motion_panel(AppState& app) {
         app.status = "这个角色的动作组里没有主页待机剪辑 11";
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("主页界面：身体剪辑 11 循环，表情固定 7034（海咲抓帧验证，不在动作脚本里）");
-    ImGui::BeginChild("sets", ImVec2(0, 130), ImGuiChildFlags_Borders);
-    ImGuiListClipper clipper;
-    clipper.Begin(int(sets.size()));
-    while (clipper.Step())
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-            std::string kinds;
-            for (auto& b : sets[i].banks)
-                kinds += b.kind + " ";
-            char label[160];
-            std::snprintf(label, sizeof(label), "%3d  %s  %s", sets[i].row, sets[i].id.c_str(), kinds.c_str());
-            if (ImGui::Selectable(label, i == app.motion_set))
-                select_motion(app, i);
+    auto pose_keys = app.catalog.clip_keys.find(app.catalog.pose_bank);
+    if (pose_keys != app.catalog.clip_keys.end() && !pose_keys->second.empty()) {
+        const auto& ids = pose_keys->second[0];
+        char header[128];
+        std::snprintf(header, sizeof(header), "姿势库 (%d 个剪辑, 已知 %d / %d 张卡)###poses", int(ids.size()),
+                      int(app.catalog.pose_cards.size()), app.catalog.pose_card_count);
+        if (ImGui::CollapsingHeader(header, ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("姿势卡都用通用姿势库 %s 的剪辑；卡名只有抓帧对上的才有，\n"
+                                  "游戏数据里没有卡到剪辑的对应（阶段总结.md 10.7）",
+                                  app.catalog.pose_bank.substr(0, 12).c_str());
+            ImGui::SetNextItemWidth(170);
+            ImGui::InputTextWithHint("##pose_filter", "卡名或剪辑编号", app.pose_filter, sizeof(app.pose_filter));
+            ImGui::SameLine();
+            ImGui::Checkbox("只看有卡名的", &app.pose_named_only);
+            ImGui::BeginChild("poses", ImVec2(0, 150), ImGuiChildFlags_Borders);
+            for (bool named : {true, false})  // cards first
+                for (auto& [id, index] : ids) {
+                    const PoseCard* card = pose_card(app, int(id));
+                    if ((card != nullptr) != named || (app.pose_named_only && !card))
+                        continue;
+                    char label[160];
+                    std::snprintf(label, sizeof(label), "%4u  %s", id, card ? card->name.c_str() : "");
+                    if (!matches(label, app.pose_filter))
+                        continue;
+                    if (ImGui::Selectable(label, app.pose_library && app.clip == int(id)) &&
+                        !select_pose(app, int(id)))
+                        app.status = "这个角色没有带表情 7031 的表情库";
+                    if (card && ImGui::IsItemHovered())
+                        ImGui::SetTooltip("物品 %d, 表情 %s, %s", card->item,
+                                          card->face >= 0 ? std::to_string(card->face).c_str() : "没对上（用 7031）",
+                                          card->source.c_str());
+                }
+            ImGui::EndChild();
         }
-    ImGui::EndChild();
+    }
+    char sets_header[64];
+    std::snprintf(sets_header, sizeof(sets_header), "动作组 (%d)###sets", int(sets.size()));
+    if (ImGui::CollapsingHeader(sets_header, ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::BeginChild("sets", ImVec2(0, 130), ImGuiChildFlags_Borders);
+        ImGuiListClipper clipper;
+        clipper.Begin(int(sets.size()));
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                std::string kinds;
+                for (auto& b : sets[i].banks)
+                    kinds += b.kind + " ";
+                char label[160];
+                std::snprintf(label, sizeof(label), "%3d  %s  %s", sets[i].row, sets[i].id.c_str(), kinds.c_str());
+                if (ImGui::Selectable(label, i == app.motion_set))
+                    select_motion(app, i);
+            }
+        ImGui::EndChild();
+    }
     if (app.character.has_motion()) {
         const MotionSet* set = app.motion_set >= 0 ? &sets[size_t(app.motion_set)] : nullptr;
         int game_clip = set ? set->clip : -1;
@@ -246,7 +352,9 @@ void motion_panel(AppState& app) {
                 if (ImGui::Selectable(clip_label(id).c_str(), id == app.clip)) {
                     app.clip = id;
                     app.frame = 0;
-                    app.face_override = -1;
+                    app.face_override = app.pose_library ? pose_face(app, id) : -1;
+                    if (app.pose_library)
+                        pose_hands(app, id);
                 }
             ImGui::EndCombo();
         }
@@ -255,6 +363,23 @@ void motion_panel(AppState& app) {
             ImGui::SameLine();
             if (ImGui::SmallButton("取消"))
                 app.face_override = -1;
+        }
+        if (app.pose_library) {
+            int shapes = 0;
+            for (auto& b : app.character.banks())
+                if (b.kind == BankKind::Hand)
+                    shapes = std::max(shapes, int(b.file->banks[b.bank].clip_offsets.size()));
+            if (shapes > 0) {
+                const char* labels[] = {"左手手型", "右手手型"};
+                for (int side = 0; side < 2; ++side) {
+                    ImGui::SetNextItemWidth(150);
+                    ImGui::SliderInt(labels[side], &app.character.hand_shapes[side], 0, shapes - 1);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("手型文件里的单帧手型（%d 个）；卡的手型只有抓帧对上的才有，其他默认 0", shapes);
+                }
+            } else {
+                ImGui::TextDisabled("没有手型文件，手指是绑定姿势");
+            }
         }
         if (set && set->clip_missing)
             ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "游戏要的剪辑 %d 不在本地身体库里", set->clip);
@@ -655,7 +780,8 @@ void frame_camera(AppState& app) {
     hi[1] += height * 0.08f;  // top of the head is past the last head bone
     for (int c = 0; c < 3; ++c)
         app.camera.target[c] = (lo[c] + hi[c]) * 0.5f;
-    app.camera.distance = (hi[1] - lo[1]) * 0.58f / std::tan(app.camera.fov * 0.5f);
+    float extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});  // lying and sitting poses
+    app.camera.distance = extent * 0.58f / std::tan(app.camera.fov * 0.5f);
     app.camera.yaw = 0;
     app.camera.pitch = 0.05f;
 }

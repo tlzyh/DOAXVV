@@ -29,7 +29,8 @@ Writes
   out\\catalog\\motion_clips.csv  id, char, row, number, script, clip, next, loop, faces, found, program
       loop: 1 if the script loops (d4); faces: "frame:face clip id ..." (df);
       found: yes / no (the body bank has no such clip id) / - (no body bank)
-  out\\catalog\\clip_keys.csv     hash, bank, root, keys ("clip id:clip index ...")
+  out\\catalog\\clip_keys.csv     hash, bank, root, keys ("clip id:clip index ..."), also for the
+      generic pose bank and the hand shapes (tools\\pose_cards.py), which no mot row lists
 """
 import argparse
 import csv
@@ -42,6 +43,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import layout  # noqa: E402
 from export_gltf import read_inflated  # noqa: E402
 from motion import clip_lookup, motion_bases, motion_name  # noqa: E402
+from pose_cards import HAND_BANK, POSE_BANK  # noqa: E402
 
 SCRIPT_TYPE = "5"
 END = 0xFFFFFFFF
@@ -120,7 +122,7 @@ def main():
     sets = list(csv.DictReader(open(os.path.join(layout.CATALOG, "motion_sets.csv"), encoding="utf-8-sig")))
 
     banks = sorted({h for r in sets for h, k in zip(r["banks"].split(), r["kinds"].split())
-                    if k != "?" and h in index and index[h]["magic"] == "char_dat"})
+                    if k != "?" and h in index and index[h]["magic"] == "char_dat"} | {POSE_BANK, HAND_BANK})
     print("char_dat files", len(banks), flush=True)
     keys = {}
     with multiprocessing.Pool(args.workers) as pool:

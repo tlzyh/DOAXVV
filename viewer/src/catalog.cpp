@@ -209,5 +209,29 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
         }
         motion_sets[to_int(r[s_char])].push_back(std::move(set));
     }
+
+    // optional: run tools\pose_cards.py
+    CsvTable cards;
+    std::string card_error;
+    if (read_csv(catalog / "pose_cards.csv", cards, card_error)) {
+        int p_item = cards.column("item"), p_name = cards.column("name"), p_clip = cards.column("clip"),
+            p_face = cards.column("face"), p_bank = cards.column("bank"), p_source = cards.column("source"),
+            p_left = cards.column("hand_left"), p_right = cards.column("hand_right"),
+            p_hand_bank = cards.column("hand_bank");
+        for (auto& r : cards.rows) {
+            if (r[p_clip].empty())
+                continue;
+            pose_bank = r[p_bank];
+            PoseCard card{to_int(r[p_item]), r[p_name], to_int(r[p_clip]), r[p_face].empty() ? -1 : to_int(r[p_face])};
+            if (p_hand_bank >= 0 && !r[p_hand_bank].empty()) {
+                hand_bank = r[p_hand_bank];
+                card.hands[0] = to_int(r[p_left]);
+                card.hands[1] = to_int(r[p_right]);
+            }
+            card.source = r[p_source];
+            pose_cards.push_back(std::move(card));
+        }
+        pose_card_count = int(cards.rows.size());
+    }
     return true;
 }

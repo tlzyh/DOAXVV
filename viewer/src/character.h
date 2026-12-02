@@ -62,7 +62,9 @@ public:
     std::vector<Part>& parts() { return parts_; }
     const std::vector<Part>& parts() const { return parts_; }
 
-    // hashes + kinds of one motion_sets.csv row; banks whose kind the viewer cannot place are skipped
+    // hashes + kinds of one motion_sets.csv row; banks whose kind the viewer cannot place are skipped.
+    // Kind "pose" takes only the first bank of the file (the generic pose bank: its other body banks
+    // would fall back to their own clips)
     bool set_motion(const std::vector<std::pair<std::string, std::string>>& banks,
                     const std::map<std::string, std::string>& motion_files,
                     const std::map<std::string, ClipKeys>& clip_keys, const std::filesystem::path& out_dir,
@@ -89,6 +91,9 @@ public:
     // face_id >= 0: expression clip id for the face banks (the script's df), played at face_frame
     // (frames since that expression started); faces lacking it follow clip_id at frame
     void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
+    // static hand shapes (clip ids of the hand banks rooted at OPT_Hand_Left_Root / _Right_Root),
+    // -1 = the hand banks follow clip_id
+    int hand_shapes[2] = {-1, -1};
     // appends the joint matrices of the current pose and lists the visible primitives
     void collect(const DirectX::XMMATRIX& view, std::vector<XMFLOAT4X4>& joints, std::vector<PrimitiveDraw>& draws);
     // fills joint matrices and draw items for the current pose; wet > 0 mixes wet cloth towards its wet look
