@@ -34,6 +34,10 @@ public:
     DirectX::XMFLOAT3 wind = {0, 0, 0};          // param +0x10, set every frame by the game
     int extra_passes = 1;                        // param +0x27c
     DirectX::XMFLOAT4 stretch_speed = {0, 0, 0, 0};  // param +0x30: cloth length limit only from this speed
+    float write_weight = 1;  // param +0x224: cloth output blended from the animated pose (0) to the simulation (1)
+    // params +0x280 / +0x283 (script switches 14005f2c0 / 14005f4e0): cloth and ribbon particles carried
+    // rigidly with the chain root, no dynamics
+    bool hold = false;
 
 private:
     struct Record {
@@ -52,6 +56,13 @@ private:
         DirectX::XMFLOAT4X4 anim;
         DirectX::XMFLOAT4 pos, up, vel, acc, extra;
     };
+    // cloth sub-block 5 / ribbon sub-block 4: reset pose skinned from body bones, one per record
+    struct SkinRecord {
+        DirectX::XMFLOAT4X4 local;
+        float weight[4] = {};
+        uint8_t bone[4] = {};
+        uint32_t count = 0;
+    };
     struct Chain {
         int part = 0;
         uint32_t type = 3;  // ACSCLS chain type: 3 hair, 0 cloth, 1 ribbon (cloth's solver without triangles)
@@ -65,6 +76,9 @@ private:
         std::vector<uint32_t> exclude, include;
         bool has_exclude = false, has_include = false;
         std::vector<Particle> particles;
+        std::vector<uint32_t> skin_bones;
+        std::vector<DirectX::XMFLOAT4X4> skin_inverse, skin_world;
+        std::vector<SkinRecord> skin;
         DirectX::XMFLOAT4X4 root_now, prev_root;
         bool reset = true;
         std::vector<DirectX::XMFLOAT4X4> output;  // per record, valid after a step
@@ -87,6 +101,9 @@ private:
     void update_collider(Collider& c, const std::vector<Part>& parts);
     void step_chain(Chain& c);
     void step_cloth(Chain& c);
+    // the substeps and the shape pass; after a reset as 140075920 / 140081780: no root motion on the free
+    // particles, wind without the angle weight, colliders at their last substep
+    void simulate_cloth(Chain& c, bool after_reset);
     std::vector<const Collider*> nearest_colliders(const Chain& c, size_t limit) const;
     bool point_test(const Collider& c, Particle& p, const Record& r, uint32_t slot) const;
     bool segment_test(const Collider& c, Particle& a, Particle& b, const Record& ra, const Record& rb,

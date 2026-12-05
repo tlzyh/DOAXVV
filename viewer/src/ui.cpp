@@ -576,6 +576,11 @@ void motion_panel(AppState& app) {
         if (ImGui::SmallButton("重置"))
             app.character.reset_physics();
         Physics& ph = app.character.physics();
+        ImGui::SameLine();
+        ImGui::Checkbox("冻结布料", &ph.hold);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("游戏脚本的物理暂停开关（+0x280 / +0x283）：裙子和缎带不做模拟，\n"
+                              "保持当前形状随角色根骨骼移动；头发照常模拟");
         ImGui::TextDisabled("%zu 条链, %zu 个碰撞体", ph.chain_count(), ph.collider_count());
     }
     if (ImGui::Checkbox("身体晃动", &app.bust))

@@ -306,6 +306,38 @@ void Physics::build(const std::vector<Part>& parts) {
                         ok = c.triangles.back() < particles;
                     }
                 }
+                // 140077c40 reset: +0x60 bone count; nested block at +0x30 holds the bones' node indices
+                // and inverse bind matrices; 0x60 per record: local matrix, 4 weights, 4 byte indices, count
+                if (size_t sk = type == CHAIN_HAIR ? 0 : entry(b, cb, cloth ? 5 : 4)) {
+                    size_t inner = sk + 0x30, bones_at = entry(b, inner, 0), mats_at = entry(b, inner, 1);
+                    size_t at_skin = data(b, sk);
+                    uint32_t bones = b.u32(sk + 0x60), recs = b.u32(sk + 0x14);
+                    bool skin_ok = bones_at && mats_at && at_skin && bones <= 256 && recs >= c.records.size();
+                    for (uint32_t k = 0; skin_ok && k < bones; ++k) {
+                        c.skin_bones.push_back(b.u32(bones_at + 4 * size_t(k)));
+                        c.skin_inverse.push_back(b.mat(mats_at + 0x40 * size_t(k)));
+                        skin_ok = c.skin_bones.back() < nodes;
+                    }
+                    for (size_t r = 0; skin_ok && r < c.records.size(); ++r) {
+                        size_t o = at_skin + 0x60 * r;
+                        SkinRecord s;
+                        s.local = b.mat(o);
+                        s.count = b.u32(o + 0x54);
+                        skin_ok = s.count <= 4;
+                        for (uint32_t k = 0; skin_ok && k < s.count; ++k) {
+                            s.weight[k] = b.get<float>(o + 0x40 + 4 * size_t(k));
+                            s.bone[k] = b.get<uint8_t>(o + 0x50 + k);
+                            skin_ok = s.bone[k] < bones;
+                        }
+                        c.skin.push_back(s);
+                    }
+                    if (!skin_ok) {
+                        c.skin_bones.clear();
+                        c.skin_inverse.clear();
+                        c.skin.clear();
+                    }
+                    c.skin_world.resize(c.skin_bones.size());
+                }
                 if (!ok || c.records.empty() || c.fixed > c.records.size())
                     continue;
                 c.particles.resize(particles);
@@ -592,41 +624,131 @@ void Physics::step_chain(Chain& c) {
     c.prev_root = c.root_now;
 }
 
-// 140073490 and the write-back of 140077c40 for one cloth chain: springs on every edge, always 10 substeps,
-// sequential collisions (no averaging), normals from the triangles as up vectors, the pull back to the bind
-// shape by a fixed fraction with a rotation slerp, and the length limit again on a copy for the output
+// length limit: only stretching, by moving the second end back to the rest length (all four components strict)
+static void limit_length(XMFLOAT4& a, XMFLOAT4& b, const XMFLOAT4& rest) {
+    XMVECTOR diff = ld(a) - ld(b);
+    float len = std::sqrt(dot3(diff, diff));
+    if (len > rest.x && len > rest.y && len > rest.z && len > rest.w)
+        b = st(ld(b) + diff / len * (XMVectorReplicate(len) - ld(rest)));
+}
+
+// 140077c40 for one cloth or ribbon chain: a reset (skinned or animated pose, then one pass of the reset
+// variant), the hold branch or the normal substeps, then the write-back: the length limit again on a copy,
+// frames as for hair, blended from the animated pose by param +0x224
 void Physics::step_cloth(Chain& c) {
+    auto particle = [&](uint32_t record) -> Particle& { return c.particles[c.records[record].particle]; };
+    const uint32_t count = uint32_t(c.records.size()), fixed = c.fixed;
+    if (c.reset) {
+        std::vector<XMMATRIX> skin(c.skin_bones.size());
+        for (size_t k = 0; k < skin.size(); ++k)
+            skin[k] = load(c.skin_inverse[k]) * load(c.skin_world[k]);
+        for (uint32_t i = 0; i < count; ++i) {
+            Particle& p = particle(i);
+            if (c.skin.empty()) {
+                XMMATRIX m = load(p.anim);
+                p.pos = st(m.r[3]);
+                p.up = st(m.r[2]);
+            } else {
+                // linear blend of the record's matrix through its bones: row 3 position, row 2 up
+                const SkinRecord& s = c.skin[i];
+                XMVECTOR up = XMVectorZero(), pos = XMVectorZero();
+                for (uint32_t k = 0; k < s.count; ++k) {
+                    XMMATRIX m = load(s.local) * skin[s.bone[k]];
+                    up += m.r[2] * s.weight[k];
+                    pos += m.r[3] * s.weight[k];
+                }
+                p.pos = st(pos);
+                p.up = st(up);
+            }
+            p.vel = p.acc = p.extra = XMFLOAT4(0, 0, 0, 0);
+        }
+        simulate_cloth(c, true);
+        c.reset = false;
+    } else if (hold) {
+        // 140077c40 with +0x280 / +0x283: every particle moved by inv(previous root) x root, up rotated only
+        XMMATRIX carry = XMMatrixInverse(nullptr, load(c.prev_root)) * load(c.root_now);
+        for (uint32_t i = 0; i < count; ++i) {
+            Particle& p = particle(i);
+            float pw = p.pos.w, uw = p.up.w;
+            p.pos = st(XMVectorSetW(XMVector4Transform(XMVectorSetW(ld(p.pos), 1), carry), pw));
+            p.up = st(XMVectorSetW(XMVector3TransformNormal(ld(p.up), carry), uw));
+        }
+    } else {
+        simulate_cloth(c, false);
+    }
+
+    std::vector<XMFLOAT4> out(c.particles.size());
+    for (uint32_t i = 0; i < count; ++i) {
+        const Particle& p = particle(i);
+        out[c.records[i].particle] = XMFLOAT4(p.pos.x, p.pos.y, p.pos.z, 1);
+    }
+    for (uint16_t ei : c.distance_edges) {
+        const Edge& e = c.edges[ei];
+        limit_length(out[e.particle_a], out[e.particle_b], e.rest);
+    }
+    // a non-finite particle resets the chain on the next step; this step still writes its frames
+    for (uint32_t i = 0; i < count; ++i) {
+        XMVECTOR v = ld(out[c.records[i].particle]) + ld(particle(i).up);
+        if (XMVector4IsNaN(v) || XMVector4IsInfinite(v))
+            c.reset = true;
+    }
+    const float weight = write_weight;
+    c.output.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const Record& r = c.records[i];
+        const XMMATRIX anim = load(c.particles[r.particle].anim);
+        if (i < fixed || !(weight > 0)) {
+            c.output[i] = store(anim);
+            continue;
+        }
+        XMMATRIX f = frame_of(ld(out[c.records[r.parent].particle]), ld(out[r.particle]), ld(c.particles[r.particle].up));
+        if (weight >= 1) {
+            c.output[i] = store(f);
+            continue;
+        }
+        // position and axis lengths lerped, rotation slerped from the animated frame to the simulated one
+        float u = 1 - weight;
+        XMVECTOR pos = anim.r[3] * u + f.r[3] * weight;
+        XMVECTOR len_a = XMVectorSet(XMVectorGetX(XMVector3Length(anim.r[0])), XMVectorGetX(XMVector3Length(anim.r[1])),
+                                     XMVectorGetX(XMVector3Length(anim.r[2])), 0);
+        XMVECTOR len_f = XMVectorSet(XMVectorGetX(XMVector3Length(f.r[0])), XMVectorGetX(XMVector3Length(f.r[1])),
+                                     XMVectorGetX(XMVector3Length(f.r[2])), 0);
+        XMVECTOR scale = len_a * u + len_f * weight;
+        XMVECTOR q = XMQuaternionSlerp(XMQuaternionNormalize(XMQuaternionRotationMatrix(anim)),
+                                       XMQuaternionNormalize(XMQuaternionRotationMatrix(f)), weight);
+        XMMATRIX m = XMMatrixScalingFromVector(scale) * XMMatrixRotationQuaternion(q);
+        m.r[3] = XMVectorSetW(pos, 1);
+        c.output[i] = store(m);
+    }
+    c.has_output = true;
+    c.prev_root = c.root_now;
+}
+
+// 140073490 / 14007f670: springs on every edge, always 10 substeps, sequential collisions (no averaging),
+// normals from the triangles as up vectors (cloth), the pull back to the bind shape by a fixed fraction with
+// a rotation slerp
+void Physics::simulate_cloth(Chain& c, bool after_reset) {
     const float dt = 1.0f;     // param +0x220
     const float shape = 1.0f;  // param +0x228
     const XMMATRIX root = load(c.root_now);
     auto particle = [&](uint32_t record) -> Particle& { return c.particles[c.records[record].particle]; };
     const uint32_t count = uint32_t(c.records.size()), fixed = c.fixed;
-    if (c.reset) {
-        for (auto& p : c.particles) {
-            XMMATRIX m = load(p.anim);
-            p.pos = st(m.r[3]);
-            p.up = st(m.r[2]);
-            p.vel = p.acc = p.extra = XMFLOAT4(0, 0, 0, 0);
-        }
-        c.prev_root = c.root_now;
-        c.reset = false;
-        c.has_output = false;
-        return;
-    }
 
     const std::vector<const Collider*> nearest = nearest_colliders(c, MAX_CLOTH_COLLIDERS);
     for (uint32_t i = 0; i < fixed; ++i) {
         Particle& p = particle(i);
         p.extra = st((load(p.anim).r[3] - ld(p.pos)) / dt);
     }
-    XMFLOAT4X4 m = store(XMMatrixInverse(nullptr, load(c.prev_root)) * root);
-    XMVECTOR w = XMVectorSet(m._23, m._31, m._12, 0);
-    XMVECTOR moved = root.r[3] - load(c.prev_root).r[3];
-    for (uint32_t i = fixed; i < count; ++i) {
-        Particle& p = particle(i);
-        XMVECTOR d = ld(p.pos) - root.r[3];
-        XMVECTOR e = XMVector3Cross(w, XMVector3Cross(w, d));
-        p.extra = st((moved * ld(c.translation_follow) - e * ld(c.rotation_follow)) / dt);
+    if (!after_reset) {
+        XMFLOAT4X4 m = store(XMMatrixInverse(nullptr, load(c.prev_root)) * root);
+        XMVECTOR w = XMVectorSet(m._23, m._31, m._12, 0);
+        XMVECTOR moved = root.r[3] - load(c.prev_root).r[3];
+        for (uint32_t i = fixed; i < count; ++i) {
+            Particle& p = particle(i);
+            XMVECTOR d = ld(p.pos) - root.r[3];
+            XMVECTOR e = XMVector3Cross(w, XMVector3Cross(w, d));
+            p.extra = st((moved * ld(c.translation_follow) - e * ld(c.rotation_follow)) / dt);
+        }
     }
 
     const XMVECTOR gravity_term = XMLoadFloat3(&gravity) * ld(c.gravity);
@@ -635,7 +757,8 @@ void Physics::step_cloth(Chain& c) {
     const float h = dt * 0.1f;  // ced5c
     // cloth only (140097f90, 140069e40); the ribbon solver 14007f670 tests every collider
     auto skip = [&](const Collider* col) { return c.type == CHAIN_CLOTH && col->flag_d7 && col->flag_d4; };
-    for (uint32_t slot = 0; slot < 10; ++slot) {
+    for (uint32_t step = 0; step < 10; ++step) {
+        const uint32_t slot = after_reset ? 9 : step;  // the reset variant tests the colliders' last substep
         for (uint32_t i = 0; i < fixed; ++i) {
             Particle& p = particle(i);
             p.pos = st(ld(p.extra) * h + ld(p.pos));
@@ -643,10 +766,12 @@ void Physics::step_cloth(Chain& c) {
         for (uint32_t i = fixed; i < count; ++i) {
             Particle& p = particle(i);
             XMVECTOR acc = gravity_term;
-            // wind by the squared sine of its angle to the segment towards the parent
+            // wind by the squared sine of its angle to the segment towards the parent (after a reset: plain)
             XMVECTOR d = ld(particle(c.records[i].parent).pos) - ld(p.pos);
             float d2 = dot3(d, d);
-            if (wind2 > 1e-5f && d2 > 1e-5f) {  // cf020
+            if (after_reset) {
+                acc += wind_v * ld(c.wind);
+            } else if (wind2 > 1e-5f && d2 > 1e-5f) {  // cf020
                 XMVECTOR cr = XMVector3Cross(wind_v, d);
                 acc += wind_v * ld(c.wind) * (dot3(cr, cr) / (d2 * wind2));
             }
@@ -691,13 +816,7 @@ void Physics::step_cloth(Chain& c) {
         }
     }
 
-    // length limit once either end moves at least param +0x30: only stretching, by moving the second end
-    auto limit = [](XMFLOAT4& a, XMFLOAT4& b, const XMFLOAT4& rest) {
-        XMVECTOR diff = ld(a) - ld(b);
-        float len = std::sqrt(dot3(diff, diff));
-        if (len > rest.x && len > rest.y && len > rest.z && len > rest.w)
-            b = st(ld(b) + diff / len * (XMVectorReplicate(len) - ld(rest)));
-    };
+    // length limit once either end moves at least param +0x30
     const XMFLOAT4& s = stretch_speed;
     auto fast = [&](const Particle& p) {
         float v = std::sqrt(dot3(ld(p.vel), ld(p.vel)));
@@ -707,7 +826,7 @@ void Physics::step_cloth(Chain& c) {
         const Edge& e = c.edges[ei];
         Particle &a = c.particles[e.particle_a], &b = c.particles[e.particle_b];
         if (fast(a) || fast(b))
-            limit(a.pos, b.pos, e.rest);
+            limit_length(a.pos, b.pos, e.rest);
     }
 
     if (!c.triangles.empty()) {
@@ -737,34 +856,6 @@ void Physics::step_cloth(Chain& c) {
         p.up = st(XMMatrixRotationQuaternion(q).r[2]);
         p.pos = st(ld(p.pos) * (1 - t) + target.r[3] * t);
     }
-
-    // write-back (140077c40): the length limit on a copy of the positions, then frames as for hair
-    std::vector<XMFLOAT4> out(c.particles.size());
-    for (size_t i = 0; i < c.particles.size(); ++i) {
-        const Particle& p = c.particles[i];
-        out[i] = XMFLOAT4(p.pos.x, p.pos.y, p.pos.z, 1);
-        if (!std::isfinite(p.pos.x) || !std::isfinite(p.pos.y) || !std::isfinite(p.pos.z) ||
-            !std::isfinite(p.up.x) || !std::isfinite(p.up.y) || !std::isfinite(p.up.z)) {
-            c.reset = true;
-            c.has_output = false;
-            return;
-        }
-    }
-    for (uint16_t ei : c.distance_edges) {
-        const Edge& e = c.edges[ei];
-        limit(out[e.particle_a], out[e.particle_b], e.rest);
-    }
-    c.output.resize(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        const Record& r = c.records[i];
-        if (i < fixed)
-            c.output[i] = c.particles[r.particle].anim;
-        else
-            c.output[i] = store(frame_of(ld(out[c.records[r.parent].particle]), ld(out[r.particle]),
-                                         ld(c.particles[r.particle].up)));
-    }
-    c.has_output = true;
-    c.prev_root = c.root_now;
 }
 
 void Physics::step(std::vector<Part>& parts, int steps) {
@@ -773,6 +864,8 @@ void Physics::step(std::vector<Part>& parts, int steps) {
         c.root_now = part.world[c.root];
         for (auto& r : c.records)
             c.particles[r.particle].anim = part.world[r.bone];
+        for (size_t k = 0; k < c.skin_bones.size(); ++k)
+            c.skin_world[k] = part.world[c.skin_bones[k]];
     }
     for (int i = 0; i < steps; ++i) {
         for (auto& col : colliders_)
