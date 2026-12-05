@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 using namespace DirectX;
@@ -139,6 +140,7 @@ Part* Character::part(PartRole role) {
 
 bool Character::set_part(PartRole role, const std::string& glb, const std::filesystem::path& out_dir,
                          Renderer& renderer, std::string& error) {
+    physics_stale_ = true;
     parts_.erase(std::remove_if(parts_.begin(), parts_.end(), [&](const Part& p) { return p.role == role; }),
                  parts_.end());
     if (glb.empty())
@@ -179,6 +181,16 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
         part.variants.clear();
     if (role == PartRole::Costume)
         apply_body_base(part);
+    std::filesystem::path acscls = path;
+    acscls.replace_extension(".acscls");
+    if (std::FILE* f = _wfopen(acscls.c_str(), L"rb")) {
+        std::fseek(f, 0, SEEK_END);
+        part.acscls.resize(size_t(std::max(0L, std::ftell(f))));
+        std::fseek(f, 0, SEEK_SET);
+        if (std::fread(part.acscls.data(), 1, part.acscls.size(), f) != part.acscls.size())
+            part.acscls.clear();
+        std::fclose(f);
+    }
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;
@@ -189,6 +201,7 @@ bool Character::set_motion(const std::vector<std::pair<std::string, std::string>
                            const std::map<std::string, ClipKeys>& clip_keys, const std::filesystem::path& out_dir,
                            std::string& error) {
     banks_.clear();
+    physics_.reset();
     for (auto& [hash, kind] : banks) {
         auto it = motion_files.find(hash);
         if (it == motion_files.end()) {
@@ -483,6 +496,48 @@ void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMF
             item.constants.flags |= HasSlot;
         item.depth = d.depth;
         items.push_back(item);
+    }
+}
+
+void Character::simulate(int steps) {
+    if (physics_stale_) {
+        physics_.build(parts_);
+        physics_stale_ = false;
+    }
+    if (physics_.empty())
+        return;
+    if (steps > 0)
+        physics_.step(parts_, steps);
+    else
+        physics_.apply(parts_);
+    // nodes below a simulated bone that the simulation does not move keep their local transform
+    const auto& driven = physics_.driven();
+    for (size_t pi = 0; pi < parts_.size() && pi < driven.size(); ++pi) {
+        Part& p = parts_[pi];
+        const auto& nodes = p.model->nodes;
+        std::vector<char> moved(nodes.size(), 0);
+        std::vector<int> stack;
+        for (size_t i = 0; i < nodes.size(); ++i)
+            if (nodes[i].parent < 0)
+                stack.push_back(int(i));
+        while (!stack.empty()) {
+            int i = stack.back();
+            stack.pop_back();
+            int parent = nodes[i].parent;
+            if (driven[pi][i]) {
+                moved[i] = 1;
+            } else if (parent >= 0 && moved[parent]) {
+                XMFLOAT4X4 local = p.local[i];
+                const XMFLOAT3& ps = p.scale[parent];
+                local._41 *= ps.x;
+                local._42 *= ps.y;
+                local._43 *= ps.z;
+                p.world[i] = store(load(local) * load(p.world[parent]));
+                moved[i] = 1;
+            }
+            for (int c : nodes[i].children)
+                stack.push_back(c);
+        }
     }
 }
 

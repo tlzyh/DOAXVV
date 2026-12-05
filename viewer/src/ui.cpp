@@ -123,6 +123,24 @@ void pose_character(AppState& app) {
     app.character.pose(app.clip, app.frame, app.animate && app.character.has_motion(), face, face_frame);
 }
 
+void simulate_physics(AppState& app, float seconds, int fixed_steps) {
+    if (!app.physics)
+        return;
+    int steps = fixed_steps;
+    if (steps < 0) {
+        app.physics_carry += std::min(seconds, 0.1f) * 60.0f;
+        steps = std::min(int(app.physics_carry), 6);
+        app.physics_carry -= float(int(app.physics_carry));
+    }
+    app.physics_time += float(steps) / 60.0f;
+    // the game's wind generator is not found yet: a gust within the range sampled on the home screen,
+    // turned into the viewer's world (the game's character faces 86 degrees away from +z, 阶段总结.md 15.2)
+    float t = app.physics_time;
+    float strength = 0.0895f + 0.0215f * std::sin(t * 1.57f);
+    DirectX::XMFLOAT3 wind(0.765f * strength, 0.003f * std::sin(t * 2.3f), -0.644f * strength);    app.character.physics().wind = app.wind ? wind : DirectX::XMFLOAT3(0, 0, 0);
+    app.character.simulate(steps);
+}
+
 bool home_idle(AppState& app) {
     constexpr int HOME_CLIP = 11, HOME_FACE = 7034;
     const CharacterEntry* ch = current_character(app);
@@ -545,6 +563,20 @@ void motion_panel(AppState& app) {
         ImGui::SliderFloat("fps", &app.fps, 10, 120, "%.0f");
         for (auto& b : app.character.banks())
             ImGui::TextDisabled("%s  %s", b.file->banks[b.bank].root.c_str(), b.hash.substr(0, 12).c_str());
+    }
+    ImGui::Separator();
+    if (ImGui::Checkbox("头发物理", &app.physics))
+        app.character.reset_physics();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("游戏的头发求解器（ACSCLS 类型 3 的链），每秒 60 步");
+    if (app.physics) {
+        ImGui::SameLine();
+        ImGui::Checkbox("风", &app.wind);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("重置"))
+            app.character.reset_physics();
+        Physics& ph = app.character.physics();
+        ImGui::TextDisabled("%zu 条链, %zu 个碰撞体", ph.chain_count(), ph.collider_count());
     }
     ImGui::End();
 }

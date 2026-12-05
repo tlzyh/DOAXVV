@@ -51,7 +51,7 @@ def disassemble(va, limit=0x1000, from_start=True):
             if note is None and "xmm" in ins.op_str:
                 try:
                     note = "%g" % struct.unpack_from("<f", DATA, file_off(SECTIONS, target))[0]
-                except KeyError:
+                except (KeyError, struct.error):  # .bss: no bytes in the file
                     note = None
             line += "   ; %x %s" % (target, note or "")
         lines.append(line)

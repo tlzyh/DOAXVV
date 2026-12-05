@@ -83,6 +83,11 @@ struct AppState {
     float speed = 1.0f;
     float fps = 60.0f;
 
+    // 头发物理: game frames at 60 per second of real time; wind approximates the home screen's
+    bool physics = false;
+    bool wind = true;
+    float physics_time = 0, physics_carry = 0;
+
     int inspect_part = 0;
     int inspect_material = -1;
     int preview_slot = -1;
@@ -103,6 +108,8 @@ const MotionSet* current_motion_set(const AppState& app);
 int script_face(const AppState& app, int* start = nullptr);
 // poses the character at the current clip and frame, with the script's expression
 void pose_character(AppState& app);
+// with app.physics: game frames for seconds of real time (fixed_steps >= 0 overrides the count)
+void simulate_physics(AppState& app, float seconds, int fixed_steps = -1);
 // 主页待机, what the home screen plays (captured on Misaki, 阶段总结.md 10.6.1): body clip 11 looping
 // and the static expression 7034, neither in the motion scripts. Loads the first motion set whose
 // banks have clip 11 if the current one has not; false if none has.

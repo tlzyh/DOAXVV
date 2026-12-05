@@ -174,6 +174,7 @@ int main(int argc, char** argv) {
     float start_frame = 0, start_fov = 0, start_wet = -1;
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true, start_home = false;
+    bool start_physics = false;  // --physics: hair physics on (a screenshot then takes one step per frame)
     CameraState camera;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -229,6 +230,10 @@ int main(int argc, char** argv) {
             start_home = true;
         else if (arg == "--pose" && has_value)
             start_pose = std::atoi(argv[++i]);
+        else if (arg == "--physics")
+            start_physics = true;
+        else if (arg == "--shot-frames" && has_value)
+            shot_frames = std::max(1, std::atoi(argv[++i]));
     }
 
     AppState app;
@@ -327,6 +332,7 @@ int main(int argc, char** argv) {
     }
     if (!screenshot.empty())
         app.playing = false;
+    app.physics = start_physics;
     int frame_number = 0;
 
     std::vector<XMFLOAT4X4> joints;
@@ -391,6 +397,7 @@ int main(int argc, char** argv) {
             }
         }
         pose_character(app);
+        simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
 
         const CameraState& cam = app.camera;
         XMVECTOR eye = camera_eye(cam);
