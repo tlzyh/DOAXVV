@@ -128,9 +128,11 @@ def write_characters(buf, chrall, keys):
             words = struct.unpack_from("<%dI" % ((end - start) // 4), buf, start)
             found = {keys[v][0]: keys[v][1].rpartition("/")[2] for v in words if v in keys}
             body, face = found.get(39, ""), found.get(19, "")
-            body_name = names.get(body, "")
+            body_name, face_name = names.get(body, ""), names.get(face, "")
             code = body_name[4:] if body_name.startswith("chr_") else ""
-            w.writerow([row, "%08x" % words[0], words[0] & 0xFFFF, code, body, body_name, face, names.get(face, "")])
+            if not code and "_face_" in face_name:
+                code = face_name.partition("_face_")[0].lower()
+            w.writerow([row, "%08x" % words[0], words[0] & 0xFFFF, code, body, body_name, face, face_name])
 
 
 def main():

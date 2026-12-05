@@ -2,6 +2,7 @@
 """Export TMC + TMCL models from the game to skinned glTF (.glb) with DDS textures.
 
   python tools\\export_gltf.py --name KAS_MIS_za_16_a
+  python tools\\export_gltf.py --char olv [--skip-existing]   (every model of one character)
   python tools\\export_gltf.py --all [--workers 8] [--no-textures] [--dds]
   python tools\\export_gltf.py --all --retry-failed   (only TMCs not yet ok in pairing.csv or whose glb is
                                                      not at its current path, e.g. new or renamed files)
@@ -537,6 +538,17 @@ def character_id(char):
     raise SystemExit("no character %s in chr_characters.csv" % char)
 
 
+def character_code(char):
+    """'olv' or '35' / '0x23' -> 'olv'."""
+    if not re.fullmatch(r"\d+|0x[0-9a-fA-F]+", char):
+        return char.lower()
+    char_id = character_id(char)
+    for r in csv.DictReader(open(os.path.join(OUT, "chr_characters.csv"), encoding="utf-8")):
+        if int(r["char_id"]) == char_id and r["code"]:
+            return r["code"]
+    raise SystemExit("character %s has no code in chr_characters.csv" % char)
+
+
 def official_partners(prefix, sets, char_id=None):
     """Face / hand / breast banks that the game's mot table plays with body `prefix` (most common set)."""
     found = collections.Counter()
@@ -725,7 +737,9 @@ def main():
     parser.add_argument("--paired", action="store_true",
                         help="also load the face / hand / breast motions the game plays with each body --motion "
                              "(chr_motion_sets.csv, else the clip-length guess in motion_sets.csv)")
-    parser.add_argument("--char", help="with --paired / --set: character code (mis, kas, ...) or id whose mot table to use")
+    parser.add_argument("--char", help="with --paired / --set: character code (mis, kas, ...) or id whose mot table to "
+                                       "use; alone: export every TMC whose name has the code as a _-separated part "
+                                       "(OLV_hair_00, HON_OLV_df_00_a, hea_olv_00_a)")
     parser.add_argument("--set", type=int, help="with --char: motion number; plays every bank of that mot row at "
                                                 "the clip the game picks (out\\catalog\\motion_clips.csv)")
     args = parser.parse_args()
@@ -743,10 +757,15 @@ def main():
         chosen = tmcs
     else:
         wanted = set(args.name)
+        code = character_code(args.char) if args.char and not args.paired and args.set is None else None
         chosen = [row for row in tmcs
-                  if row["name"] in wanted or any(len(w) >= 8 and row["hash"].startswith(w) for w in wanted)]
+                  if row["name"] in wanted or any(len(w) >= 8 and row["hash"].startswith(w) for w in wanted)
+                  or code and code in row["name"].lower().split("_")]
         if not chosen:
-            parser.error("no TMC named %s in index.csv" % ", ".join(sorted(wanted)) if wanted else "give --name or --all")
+            if code:
+                parser.error("no TMC with %s in its name in index.csv" % code.upper())
+            parser.error("no TMC named %s in index.csv" % ", ".join(sorted(wanted)) if wanted else
+                         "give --name, --char or --all")
     if animations:
         animations = attach_rig(animations, chosen)
     variants = collections.defaultdict(list)
