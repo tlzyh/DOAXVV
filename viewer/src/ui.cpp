@@ -373,7 +373,7 @@ void hand_controls(AppState& app) {
                                  : "没有手型文件（pose_cards.csv 的 hand_bank）",
                           app.catalog.hand_bank.substr(0, 12).c_str(), shapes);
     ImGui::SameLine();
-    ImGui::RadioButton("绑定姿势", &mode, int(HandMode::Bind));
+    ImGui::RadioButton("绑定姿势##hand", &mode, int(HandMode::Bind));
     if (mode != int(app.hand_mode)) {
         app.hand_mode = HandMode(mode);
         apply_hands(app);
