@@ -13,10 +13,11 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import layout
 from export_gltf import INDEX, read_inflated
 from motion import motions
 
-OUT = r"D:\Projects\YangHui\DOAXVV\out\motions.csv"
+OUT = os.path.join(layout.OUT, "motions.csv")
 
 
 def survey(row):

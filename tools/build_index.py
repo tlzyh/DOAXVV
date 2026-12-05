@@ -14,14 +14,12 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import layout  # noqa: E402
 from decrypt import decrypt, first_page, key_from_index, magic_of, recover_key, sizes_for_key
 
-ROOT = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
-OUT = r"D:\Projects\YangHui\DOAXVV\index.csv"
-CDN = os.path.join(os.path.dirname(OUT), "cdn")
-# absolute cdn paths survive os.path.join(ROOT, folder) everywhere index.csv is read
+OUT = layout.INDEX
 FOLDERS = ("COMMON", "HIGH", os.path.join("DL", "COMMON"), os.path.join("DL", "HIGH"),
-           os.path.join(CDN, "COMMON"), os.path.join(CDN, "HIGH"))
+           layout.CDN_PREFIX + "COMMON", layout.CDN_PREFIX + "HIGH")
 ASF = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
 RAW_MAGICS = {ASF: "ASF", b"BIN2": "BIN2"}
 PLAIN_MAGICS = {ASF: "ASF", b"_L1G": "G1L"}
@@ -84,7 +82,7 @@ def work(task):
     hints = collections.deque(maxlen=4)
     rows = []
     for name, size in items:
-        full = os.path.join(ROOT, rel, name)
+        full = layout.source_path(rel, name)
         if size < 16:
             rows.append((rel, name, size, pair, "", "", "", "tiny", ""))
             continue
@@ -98,7 +96,7 @@ def work(task):
 def tasks():
     grouped = collections.defaultdict(list)
     for rel in FOLDERS:
-        folder = os.path.join(ROOT, rel)
+        folder = layout.source_path(rel)
         if not os.path.isdir(folder):
             continue
         for name in os.listdir(folder):

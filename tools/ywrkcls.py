@@ -24,7 +24,7 @@ import layout  # noqa: E402
 from export_gltf import load_index, read_inflated  # noqa: E402
 from tmc import Block, Tmc  # noqa: E402
 
-EXE = r"E:\Games\DMM\DOAX-VenusVacation\DOAX_VV.exe"
+EXE = layout.EXE
 CHARTAB_RVA = 0x3a024f0
 CHAR_STRIDE = 0x21 * 0x220
 

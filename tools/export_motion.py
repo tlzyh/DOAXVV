@@ -125,7 +125,7 @@ def main():
 
     index = [r for r in csv.DictReader(open(layout.INDEX, encoding="utf-8"))]
     by_hash = {}
-    for r in sorted(index, key=lambda r: os.path.isabs(r["folder"])):
+    for r in sorted(index, key=lambda r: layout.is_cdn(r["folder"])):
         if r["magic"] == "char_dat":
             by_hash.setdefault(r["hash"], r)
     wanted = set()
@@ -144,7 +144,7 @@ def main():
         rows = [r for r in rows if not os.path.exists(os.path.join(MOTIONS, r["hash"] + ".vmot"))]
     if not rows:
         ap.error("nothing to export (give --all, --sets, --char or --hash)")
-    names = {r["name"]: r for r in index if r["magic"] == "TMC" and not os.path.isabs(r["folder"])}
+    names = {r["name"]: r for r in index if r["magic"] == "TMC" and not layout.is_cdn(r["folder"])}
     reference_rows = [names[n] for n in REFERENCE_NAMES if n in names]
     os.makedirs(MOTIONS, exist_ok=True)
     print("char_dat files", len(rows), flush=True)

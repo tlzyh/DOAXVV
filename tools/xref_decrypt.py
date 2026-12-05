@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
 """Find callers of the skip-zero decrypt and dump the archive vtable."""
+import os
 import struct
+import sys
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 
-EXE = r"E:\Games\DMM\DOAX-VenusVacation\DOAX_VV.exe"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout  # noqa: E402
+
+EXE = layout.EXE
 IMAGE = 0x140000000
 DECRYPT = 0x14010FD40
 VTABLE = 0x1434BD698

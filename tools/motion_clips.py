@@ -116,7 +116,7 @@ def main():
     args = ap.parse_args()
 
     index = {}
-    for r in sorted(csv.DictReader(open(layout.INDEX, encoding="utf-8")), key=lambda r: os.path.isabs(r["folder"])):
+    for r in sorted(csv.DictReader(open(layout.INDEX, encoding="utf-8")), key=lambda r: layout.is_cdn(r["folder"])):
         index.setdefault(r["hash"], r)
     types = layout.directory_types()
     sets = list(csv.DictReader(open(os.path.join(layout.CATALOG, "motion_sets.csv"), encoding="utf-8-sig")))

@@ -26,9 +26,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 import decrypt as D  # noqa: E402
+import layout  # noqa: E402
 
-ROOT = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
-OUT = os.path.join(os.path.dirname(__file__), "..", "out")
+ROOT = layout.DATA
+OUT = layout.OUT
 ROOTS = {
     "COMMON": "4be7efcc93f64e14d7bd7984ef6eeb2ef5ad802ea74cf12ad50a4d39bab71798",
     "HIGH": "9b2d39b6d57f8613d9a316d8c3e6120886640a5762ea23c8fcc88d8acc7563b4",

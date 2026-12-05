@@ -18,11 +18,15 @@ import ctypes
 import os
 import re
 import subprocess
+import sys
 from ctypes import wintypes
 
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "out")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout  # noqa: E402
+
+OUT = layout.OUT
 DIR_CSV = os.path.join(OUT, "archive_dir.csv")
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)

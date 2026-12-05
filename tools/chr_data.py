@@ -93,12 +93,16 @@ def motion_kinds():
 
 
 TMC_TYPES = {17: 18, 19: 20, 23: 24, 25: 26, 27: 28, 39: 40, 53: 54, 80: 81}
-DB_START = 0x5E2620
+
+
+def db_start(buf):
+    """Start of the database, child DB_ENTRY of the pkginfo block at 0 (it moves with every update)."""
+    return children(buf, 0)[DB_ENTRY]
 
 
 def write_tmc_pairs(buf, keys):
     """TMC -> TMCL wherever a TMC key is immediately followed by a TMCL key of the matching type."""
-    start = DB_START
+    start = db_start(buf)
     end = buf.find(b"label\0\0\0", start)
     words = struct.unpack_from("<%dI" % ((end - start) // 4), buf, start)
     pairs = {}
@@ -115,8 +119,8 @@ def write_tmc_pairs(buf, keys):
 
 
 def tmc_names():
-    path = os.path.join(os.path.dirname(OUT), "index.csv")
-    return {r["hash"]: r["name"] for r in csv.DictReader(open(path, encoding="utf-8")) if r["magic"] == "TMC"}
+    return {r["hash"]: r["name"] for r in csv.DictReader(open(archive_dir.layout.INDEX, encoding="utf-8"))
+            if r["magic"] == "TMC"}
 
 
 def write_characters(buf, chrall, keys):

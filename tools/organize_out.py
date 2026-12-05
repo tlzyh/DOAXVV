@@ -74,7 +74,7 @@ def catalog():
         if os.path.exists(pairing_path) else {}
 
     first = {}
-    for row in sorted(rows, key=lambda r: os.path.isabs(r["folder"])):
+    for row in sorted(rows, key=lambda r: layout.is_cdn(r["folder"])):
         first.setdefault(row["hash"], row)
     models = []
     for row in sorted(first.values(), key=lambda r: names[r["hash"]]):
@@ -83,7 +83,7 @@ def catalog():
         group = layout.group_of(row["name"])
         glb = layout.model_path(category, group, names[h])
         p = pairing.get(h, {})
-        source = "cdn" if os.path.isabs(row["folder"]) else "game"
+        source = "cdn" if layout.is_cdn(row["folder"]) else "game"
         info = ["", "", "", "", ""]
         if os.path.exists(glb):
             doc = read_glb_json(glb)

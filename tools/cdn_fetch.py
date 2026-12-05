@@ -11,7 +11,7 @@ where b is the record's resource version (decimal). Targets are all keys in the
 cos, hair, chrall and mot rows of out\\chr_data (costume / hair / face TMC and
 TMCL, tdpack, char_dat motions, ...; type 59 icons are skipped) that are neither
 in the game folders nor already in cdn\\. Files are written to
-D:\\Projects\\YangHui\\DOAXVV\\cdn\\<folder>\\<hash> only after their size matches
+<cdn in paths.ini>\\<folder>\\<hash> only after their size matches
 the record's stored size; reruns skip finished files. The game folder is never
 touched. Results go to out\\cdn_fetch.csv.
 """
@@ -20,12 +20,15 @@ import concurrent.futures
 import csv
 import os
 import subprocess
+import sys
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(REPO, "out")
-CDN = os.path.join(REPO, "cdn")
-GAME = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
+sys.path.insert(0, os.path.dirname(__file__))
+import layout  # noqa: E402
+
+OUT = layout.OUT
+CDN = layout.CDN
+GAME = layout.DATA
 URL = "https://cdn01.doax-venusvacation.jp/production/resource_data/%d/%s/%s"
 SECTIONS = ("cos", "hair", "chrall", "mot")
 SKIP_TYPES = {"59"}

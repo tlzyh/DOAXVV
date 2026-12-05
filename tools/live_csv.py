@@ -25,7 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import live_names as L  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out", "server_csv")
+OUT = os.path.join(L.layout.OUT, "server_csv")
 ROW = re.compile(rb'"[0-9]+"(?:,(?:"[^"\r\n\x00]*")?)+\r\n')
 
 

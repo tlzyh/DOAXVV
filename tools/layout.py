@@ -9,17 +9,49 @@ and characters tied to parts only through the chr_data tables.
   out\\models\\<category>\\<group>\\<name>.glb       one glb per TMC
   out\\models\\<category>\\<group>\\<name>_tex\\NN.png  its textures, NN = TMCL order
   out\\catalog\\*.csv                               relations (chr_data -> glb)
+
+All machine paths come from paths.ini at the repository root, overridden by paths.local.ini.
 """
 import collections
+import configparser
 import csv
 import os
 import re
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(REPO, "out")
+CONFIG = configparser.ConfigParser(interpolation=None)
+CONFIG.read([os.path.join(REPO, "paths.ini"), os.path.join(REPO, "paths.local.ini")], encoding="utf-8-sig")
+
+
+def configured(section, key):
+    return os.path.normpath(os.path.join(REPO, os.path.expandvars(CONFIG.get(section, key))))
+
+
+GAME = configured("paths", "game")
+DATA = os.path.join(GAME, "DX11_data")
+EXE = os.path.join(GAME, "DOAX_VV.exe")
+OUT = configured("paths", "out")
+CDN = configured("paths", "cdn")
+CAPTURES = configured("paths", "captures")
+BROMIDE = configured("paths", "bromide")
+QRENDERDOC = configured("programs", "qrenderdoc")
+BLENDER = configured("programs", "blender")
 MODELS = os.path.join(OUT, "models")
 CATALOG = os.path.join(OUT, "catalog")
 INDEX = os.path.join(REPO, "index.csv")
+# index.csv folders: COMMON, HIGH, DL\COMMON, DL\HIGH under DATA, cdn\COMMON, cdn\HIGH under CDN
+CDN_PREFIX = "cdn" + os.sep
+
+
+def is_cdn(folder):
+    return folder.startswith(CDN_PREFIX)
+
+
+def source_path(folder, name=""):
+    """Path of an index.csv file (or of its folder when name is empty)."""
+    if is_cdn(folder):
+        return os.path.join(CDN, folder[len(CDN_PREFIX):], name)
+    return os.path.join(DATA, folder, name)
 
 CATEGORY = {"25": "costume", "17": "hair", "19": "face", "39": "effect", "53": "accessory",
             "80": "prop", "27": "stage"}
@@ -53,7 +85,7 @@ def out_names(tmc_rows):
     """
     used = collections.Counter()
     names = {}
-    for row in sorted(tmc_rows, key=lambda r: (r["name"], os.path.isabs(r["folder"]), r["folder"], r["hash"])):
+    for row in sorted(tmc_rows, key=lambda r: (r["name"], is_cdn(r["folder"]), r["folder"], r["hash"])):
         if row["hash"] in names:
             continue
         base = safe_name(row["name"], row["hash"])

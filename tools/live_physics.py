@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 import live_names as L  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out")
+OUT = L.layout.OUT
 GHIDRA_BASE = 0x140000000
 HEADER = b"ACSCLS\0\0\0\0\x01\x01\x30\0\0\0"
 

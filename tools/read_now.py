@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
 """Read the current cipher seed and any decoded resource headers."""
 import ctypes
+import os
 import struct
+import sys
 from ctypes import wintypes
 
-OUT = r"D:\Projects\YangHui\DOAXVV\tools\_now.txt"
-SEED_PATH = r"D:\Projects\YangHui\DOAXVV\tools\_seed_live.bin"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout  # noqa: E402
+
+OUT = os.path.join(layout.OUT, "read_now.txt")
+SEED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_seed_live.bin")
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 k32.OpenProcess.restype = wintypes.HANDLE

@@ -15,11 +15,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import layout
 from export_gltf import INDEX, read_inflated
 from motion import length, motions
 
-SURVEY = r"D:\Projects\YangHui\DOAXVV\out\motions.csv"
-OUT = r"D:\Projects\YangHui\DOAXVV\out\motion_sets.csv"
+SURVEY = os.path.join(layout.OUT, "motions.csv")
+OUT = os.path.join(layout.OUT, "motion_sets.csv")
 KINDS = {"MOT00_Hips": "body", "OPT_Hand_Left_Root": "hand", "OPT_Breast_Left_base": "breast",
          "OPT_Hips_Left_base": "hips"}
 

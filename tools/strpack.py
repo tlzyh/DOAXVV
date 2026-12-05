@@ -15,20 +15,27 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 import archive_dir  # noqa: E402
+from chr_data import db_start  # noqa: E402
 from export_gltf import INDEX, read_inflated  # noqa: E402
 
 OUT = archive_dir.OUT
-DB_OFFSET = 0x5E2620
 TABLE = 5
 
 
 def db_table(buf, table):
-    """Rows of database table `table` as tuples of u32."""
-    word = lambda o: struct.unpack_from("<I", buf, DB_OFFSET + o)[0]
-    pos = DB_OFFSET + word(0x72C)
+    """Rows of database table `table` as tuples of u32.
+
+    The database starts with u32 row counts[n], u32 byte sizes[n], the u32 total size and the
+    u32 offset of the first table, which follows right after; n grows when an update adds a table.
+    """
+    start = db_start(buf)
+    word = lambda o: struct.unpack_from("<I", buf, start + o)[0]
+    n = next(n for n in range(1, 4096) if word(8 * n + 4) == 8 * n + 8
+             and word(8 * n) == sum(word(4 * n + 4 * i) for i in range(n)))
+    pos = start + word(8 * n + 4)
     for i in range(table):
-        pos += word(0x394 + 4 * i)
-    count, size = word(4 * table), word(0x394 + 4 * table)
+        pos += word(4 * n + 4 * i)
+    count, size = word(4 * table), word(4 * n + 4 * table)
     stride = size // count
     return [struct.unpack_from("<%dI" % (stride // 4), buf, pos + stride * r) for r in range(count)]
 

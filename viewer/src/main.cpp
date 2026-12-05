@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <string>
 
 using namespace DirectX;
@@ -18,10 +20,48 @@ namespace fs = std::filesystem;
 
 namespace {
 
-RENDERDOC_API_1_1_2* load_renderdoc(bool force) {
+// "section.key" -> value from paths.ini, then paths.local.ini, at the repository root (UTF-8)
+std::map<std::string, std::string> read_paths() {
+    std::map<std::string, std::string> values;
+    auto trim = [](std::string s) {
+        size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    for (const char* name : {"paths.ini", "paths.local.ini"}) {
+        std::ifstream in(fs::path(VIEWER_REPO_DIR) / name);
+        std::string line, section;
+        while (std::getline(in, line)) {
+            if (line.rfind("\xEF\xBB\xBF", 0) == 0)
+                line.erase(0, 3);
+            line = trim(line);
+            if (line.empty() || line[0] == ';' || line[0] == '#')
+                continue;
+            if (line.front() == '[' && line.back() == ']')
+                section = trim(line.substr(1, line.size() - 2));
+            else if (size_t eq = line.find('='); eq != std::string::npos)
+                values[section + "." + trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+        }
+    }
+    return values;
+}
+
+// a configured path with %VAR% expanded; relative paths are relative to the repository root
+fs::path configured_path(const std::map<std::string, std::string>& paths, const std::string& key,
+                         const char* fallback) {
+    auto it = paths.find(key);
+    std::string value = it != paths.end() ? it->second : fallback;
+    std::wstring raw = fs::path(reinterpret_cast<const char8_t*>(value.c_str())).wstring();
+    std::wstring expanded(ExpandEnvironmentStringsW(raw.c_str(), nullptr, 0), L'\0');
+    ExpandEnvironmentStringsW(raw.c_str(), expanded.data(), DWORD(expanded.size()));
+    expanded.resize(wcslen(expanded.c_str()));
+    fs::path path(expanded);
+    return path.is_absolute() ? path : fs::path(VIEWER_REPO_DIR) / path;
+}
+
+RENDERDOC_API_1_1_2* load_renderdoc(bool force, const fs::path& dll) {
     HMODULE module = GetModuleHandleA("renderdoc.dll");
     if (!module && force)
-        module = LoadLibraryA("C:\\Program Files\\RenderDoc\\renderdoc.dll");
+        module = LoadLibraryW(dll.c_str());
     if (!module)
         return nullptr;
     auto get_api = reinterpret_cast<pRENDERDOC_GetAPI>(GetProcAddress(module, "RENDERDOC_GetAPI"));
@@ -162,9 +202,10 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
 }  // namespace
 
 int main(int argc, char** argv) {
-    fs::path out_dir = fs::path(VIEWER_REPO_DIR) / "out";
+    const auto paths = read_paths();
+    fs::path out_dir = configured_path(paths, "paths.out", "out");
     fs::path shader_dir = VIEWER_SHADER_DIR;
-    fs::path scene_dir = fs::path(VIEWER_REPO_DIR) / "out" / "renderdoc" / "misaki" / "scene";
+    fs::path scene_dir;  // default: the Misaki capture under the out folder
     RenderMode render_mode = RenderMode::Game;
     int game_view = GameFinal;
     std::string start_costume, start_hair;  // glb relative to the out folder
@@ -240,12 +281,15 @@ int main(int argc, char** argv) {
         else if (arg == "--shot-frames" && has_value)
             shot_frames = std::max(1, std::atoi(argv[++i]));
     }
+    if (scene_dir.empty())
+        scene_dir = out_dir / "renderdoc" / "misaki" / "scene";
 
     AppState app;
     // RenderDoc has to hook D3D11 before the device is created
-    app.renderdoc = load_renderdoc(force_renderdoc);
+    app.renderdoc = load_renderdoc(
+        force_renderdoc, configured_path(paths, "programs.renderdoc_dll", "C:\\Program Files\\RenderDoc\\renderdoc.dll"));
     if (app.renderdoc) {
-        std::string capture = (fs::path(VIEWER_REPO_DIR) / "out" / "captures" / "viewer").string();
+        std::string capture = (out_dir / "captures" / "viewer").string();
         fs::create_directories(fs::path(capture).parent_path());
         app.renderdoc->SetCaptureFilePathTemplate(capture.c_str());
     }

@@ -10,11 +10,11 @@ import zlib
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
+import layout  # noqa: E402
 from decrypt import SEED
 
-ROOT = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
-INDEX = r"D:\Projects\YangHui\DOAXVV\index.csv"
-OUT = r"D:\Projects\YangHui\DOAXVV\tools\_bromide_list.csv"
+INDEX = layout.INDEX
+OUT = os.path.join(layout.OUT, "bromide_list.csv")
 SEED_U8 = np.frombuffer(SEED, dtype=np.uint8)
 PROBE = 64
 COMMON_LAST = [0x3E, 0x5F, 0x7F, 0x13, 0x34, 0x29, 0xAB, 0xB5, 0x8A, 0x08, 0x95, 0x54]
@@ -115,7 +115,7 @@ def main():
     missed = []
     prefixes = collections.Counter()
     for index, row in enumerate(rows, 1):
-        path = os.path.join(ROOT, row["folder"], row["hash"])
+        path = layout.source_path(row["folder"], row["hash"])
         size = int(row["size"])
         data = open(path, "rb").read(min(size, 65536))
         key, page = open_file(data, size >= 100000)

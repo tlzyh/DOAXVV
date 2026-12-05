@@ -4,6 +4,9 @@
   python tools\\rdc_dump.py renderdoc\\misaki.rdc [--out DIR] [--no-textures] [--no-targets]
                             [--events FIRST-LAST] [--timeout SECONDS]
 
+A capture path that does not exist is looked up in captures (paths.ini); qrenderdoc comes
+from paths.ini as well.
+
 Runs itself inside qrenderdoc.exe (its embedded Python has the renderdoc module) and
 only reads the capture. qrenderdoc gets the arguments through an environment variable
 and exits when the script ends, also on errors (see dump.log). --events limits the
@@ -30,7 +33,6 @@ import subprocess
 import sys
 import traceback
 
-QRENDERDOC = r"C:\Program Files\RenderDoc\qrenderdoc.exe"
 ENV_ARGS = "RDC_DUMP_ARGS"
 
 
@@ -42,7 +44,8 @@ class Args:
 def launch(argv):
     """Outside RenderDoc: re-run this file under qrenderdoc, wait, and print its log."""
     import argparse
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import layout
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("capture")
     ap.add_argument("--out")
@@ -52,8 +55,10 @@ def launch(argv):
     ap.add_argument("--timeout", type=int, default=3600)
     args = ap.parse_args(argv)
     capture = os.path.abspath(args.capture)
+    if not os.path.exists(capture):
+        capture = os.path.join(layout.CAPTURES, args.capture)
     out = os.path.abspath(args.out or os.path.join(
-        repo, "out", "renderdoc", os.path.splitext(os.path.basename(capture))[0]))
+        layout.OUT, "renderdoc", os.path.splitext(os.path.basename(capture))[0]))
     first, last = 0, 1 << 31
     if args.events:
         first, last = (int(x) for x in args.events.split("-"))
@@ -64,7 +69,7 @@ def launch(argv):
     env = dict(os.environ)
     env[ENV_ARGS] = json.dumps({"capture": capture, "out": out, "no_textures": args.no_textures,
                                 "no_targets": args.no_targets, "first": first, "last": last})
-    proc = subprocess.Popen([QRENDERDOC, "--python", os.path.abspath(__file__)], env=env)
+    proc = subprocess.Popen([layout.QRENDERDOC, "--python", os.path.abspath(__file__)], env=env)
     try:
         code = proc.wait(timeout=args.timeout)
     except subprocess.TimeoutExpired:

@@ -34,7 +34,6 @@ from motion import Motion, clip_lookup, euler_to_quat, hemisphere, motion_bases,
 from tmc import Tmc, TmclView
 import layout
 
-ROOT = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
 INDEX = layout.INDEX
 OUT = layout.OUT
 
@@ -44,7 +43,7 @@ SLOT_NAMES = {0: "color"}
 
 
 def read_inflated(row):
-    with open(os.path.join(ROOT, row["folder"], row["hash"]), "rb") as handle:
+    with open(layout.source_path(row["folder"], row["hash"]), "rb") as handle:
         return inflate_all(handle.read(), row["key"])
 
 
@@ -780,7 +779,7 @@ def main():
     names = layout.out_names(tmcs)
     seen = set()
     tasks = []
-    for row in sorted(chosen, key=lambda r: (r["name"], os.path.isabs(r["folder"]), r["folder"], r["hash"])):
+    for row in sorted(chosen, key=lambda r: (r["name"], layout.is_cdn(r["folder"]), r["folder"], r["hash"])):
         if row["hash"] in seen:
             continue
         seen.add(row["hash"])

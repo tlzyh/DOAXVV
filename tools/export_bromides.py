@@ -11,12 +11,12 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(__file__))
+import layout  # noqa: E402
 from decrypt import SEED, iter_pages
 
-ROOT = r"E:\Games\DMM\DOAX-VenusVacation\DX11_data"
-LIST = r"D:\Projects\YangHui\DOAXVV\tools\_bromide_list.csv"
-OUT_DIR = r"D:\Projects\YangHui\DOAXVV\export\bromide"
-KNOWN_PNG = r"D:\Projects\YangHui\DOAXVV\export\bromide\BROMIDE_OWN_ZA_91_A_LUN.png"
+LIST = os.path.join(layout.OUT, "bromide_list.csv")
+OUT_DIR = layout.BROMIDE
+KNOWN_PNG = os.path.join(OUT_DIR, "BROMIDE_OWN_ZA_91_A_LUN.png")
 SEED_U8 = np.frombuffer(SEED, dtype=np.uint8)
 MARKER = np.array([0xFF, 0xFF, 0x00, 0x00], dtype=np.uint8)
 
@@ -139,7 +139,7 @@ def punch_pixels(blocks):
 
 def export_one(job):
     folder, name, digest, key, dest, only_speckled = job
-    path = os.path.join(ROOT, folder, digest)
+    path = layout.source_path(folder, digest)
     try:
         pages = [page for _pos, page in iter_pages(decrypt_np(open(path, "rb").read(), bytes.fromhex(key)))]
         blocks = align_rows(dxt_blocks(b"".join(pages[1:])))
@@ -174,7 +174,7 @@ def load_jobs(limit, only_speckled=False):
 def check_known():
     jobs = load_jobs(0)
     known = next(job for job in jobs if job[2].startswith("005064dc5768a5f0"))
-    image, width, height, used = decode_file(os.path.join(ROOT, known[0], known[2]), bytes.fromhex(known[3]))
+    image, width, height, used = decode_file(layout.source_path(known[0], known[2]), bytes.fromhex(known[3]))
     old = np.array(Image.open(KNOWN_PNG).convert("RGB"))
     same = np.array_equal(image[:old.shape[0], :old.shape[1]], old)
     print("check", known[1], f"{width}x{height}", "blocks", used, "match", same)
