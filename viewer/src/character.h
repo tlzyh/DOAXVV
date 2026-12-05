@@ -108,7 +108,7 @@ public:
                 std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight, float wet = 0);
     std::vector<BoneSegment> skeleton() const;
 
-    // hair physics and / or the body jiggle on the current pose: steps game frames (0 keeps the last
+    // hair and cloth physics and / or the body jiggle on the current pose: steps game frames (0 keeps the last
     // result), then the bones below the simulated ones follow them
     void simulate(int steps, bool hair, bool bust);
     Physics& physics() { return physics_; }

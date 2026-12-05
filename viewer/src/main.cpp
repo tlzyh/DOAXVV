@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
     float start_frame = 0, start_fov = 0, start_wet = -1;
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true, start_home = false;
-    bool start_physics = false;  // --physics: hair physics on (a screenshot then takes one step per frame)
+    bool start_physics = false;  // --physics: hair and cloth physics on (a screenshot then takes one step per frame)
     bool start_bust = false;     // --bust: body jiggle on, likewise
     CameraState camera;
     for (int i = 1; i < argc; ++i) {

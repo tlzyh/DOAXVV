@@ -83,7 +83,7 @@ struct AppState {
     float speed = 1.0f;
     float fps = 60.0f;
 
-    // 头发物理: game frames at 60 per second of real time; wind approximates the home screen's
+    // 头发和布料物理: game frames at 60 per second of real time; wind approximates the home screen's
     bool physics = false;
     bool wind = true;
     bool bust = false;  // 身体晃动: BustControl on the costume's YWRKCLS chains

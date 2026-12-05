@@ -188,8 +188,8 @@ XMMATRIX frame_of(FXMVECTOR row1_to, FXMVECTOR pos, FXMVECTOR up) {
     return XMMATRIX(x, y, z, XMVectorSetW(pos, 1));
 }
 
-constexpr uint32_t CHAIN_HAIR = 3;
-constexpr size_t MAX_COLLIDERS = 16;  // c7b7c
+constexpr uint32_t CHAIN_CLOTH = 0, CHAIN_HAIR = 3;
+constexpr size_t MAX_COLLIDERS = 16, MAX_CLOTH_COLLIDERS = 32;  // c7b7c, c8888
 
 }  // namespace
 
@@ -225,13 +225,15 @@ void Physics::build(const std::vector<Part>& parts) {
             uint32_t count = b.u32(head + 0x14);
             for (uint32_t i = 0; triples && i < count; ++i) {
                 size_t cb = entry(b, e0, i);
-                if (b.u32(triples + 12 * size_t(i)) != CHAIN_HAIR || !cb)
+                uint32_t type = b.u32(triples + 12 * size_t(i));
+                if ((type != CHAIN_HAIR && type != CHAIN_CLOTH) || !cb)
                     continue;
                 size_t sub0 = entry(b, cb, 0), sub1 = entry(b, cb, 1);
                 if (!sub0 || !sub1)
                     continue;
                 Chain c;
                 c.part = pi;
+                c.cloth = type == CHAIN_CLOTH;
                 c.pivot = b.vec(cb + 0x30);
                 c.rotation_follow = b.vec(cb + 0x50);
                 c.gravity = b.vec(cb + 0x60);
@@ -253,6 +255,7 @@ void Physics::build(const std::vector<Part>& parts) {
                     rec.tangent = b.vec(o + 0x60);
                     rec.push = b.vec(o + 0x70);
                     rec.shape = b.get<float>(o + 0x80);
+                    rec.turn = b.get<float>(o + 0x84);
                     rec.bone = b.u32(o + 0x88);
                     rec.particle = b.u16(o + 0x8c);
                     rec.parent = b.u16(o + 0x8e);
@@ -266,6 +269,10 @@ void Physics::build(const std::vector<Part>& parts) {
                     size_t o = at + 0x60 * size_t(e);
                     Edge edge;
                     edge.rest = b.vec(o);
+                    edge.share_a = b.vec(o + 0x10);
+                    edge.share_b = b.vec(o + 0x20);
+                    edge.compress = b.vec(o + 0x30);
+                    edge.stretch = b.vec(o + 0x40);
                     edge.record_a = b.u16(o + 0x50);
                     edge.record_b = b.u16(o + 0x52);
                     edge.particle_a = b.u16(o + 0x54);
@@ -283,12 +290,21 @@ void Physics::build(const std::vector<Part>& parts) {
                     ok = ok && e < edges;
                 for (uint16_t e : c.distance_edges)
                     ok = ok && e < edges;
-                // 140098060: sub-block 3 lists the only collider ids, else sub-block 2 the excluded ones
-                size_t sub2 = entry(b, cb, 2), sub3 = entry(b, cb, 3);
-                c.has_exclude = sub2 != 0;
-                c.has_include = sub3 != 0;
-                c.exclude = list<uint32_t>(b, sub2);
-                c.include = list<uint32_t>(b, sub3);
+                // 140098060: one sub-block lists the only collider ids, else another the excluded ones
+                // (hair 3 and 2; cloth 4 and 3, its sub-block 2 being the triangles)
+                size_t inc = entry(b, cb, c.cloth ? 4 : 3), exc = entry(b, cb, c.cloth ? 3 : 2);
+                c.has_exclude = exc != 0;
+                c.has_include = inc != 0;
+                c.exclude = list<uint32_t>(b, exc);
+                c.include = list<uint32_t>(b, inc);
+                if (size_t tri = c.cloth ? entry(b, cb, 2) : 0) {
+                    size_t tat = data(b, tri);
+                    uint32_t n = b.u32(tri + 0x14);
+                    for (uint32_t t = 0; tat && ok && t < 3 * n; ++t) {
+                        c.triangles.push_back(b.u16(tat + 2 * size_t(t)));
+                        ok = c.triangles.back() < particles;
+                    }
+                }
                 if (!ok || c.records.empty() || c.fixed > c.records.size())
                     continue;
                 c.particles.resize(particles);
@@ -392,6 +408,25 @@ bool Physics::segment_test(const Collider& c, Particle& a, Particle& b, const Re
     return true;
 }
 
+// colliders that pass the id lists, nearest to the pivot first (14006f550 / 140079150 partial sort)
+std::vector<const Physics::Collider*> Physics::nearest_colliders(const Chain& c, size_t limit) const {
+    XMVECTOR pivot = transform(XMVectorSetW(ld(c.pivot), 1), c.root_now);
+    std::vector<std::pair<float, const Collider*>> nearest;
+    for (auto& col : colliders_) {
+        if (c.has_include ? !std::binary_search(c.include.begin(), c.include.end(), col.id)
+                          : c.has_exclude && std::binary_search(c.exclude.begin(), c.exclude.end(), col.id))
+            continue;
+        nearest.push_back({XMVectorGetX(XMVector3Length(transform(pivot, col.slots[9].inverse))), &col});
+    }
+    std::stable_sort(nearest.begin(), nearest.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    if (nearest.size() > limit)
+        nearest.resize(limit);
+    std::vector<const Collider*> out;
+    for (auto& n : nearest)
+        out.push_back(n.second);
+    return out;
+}
+
 // 14006a510 for one chain, on the animated matrices already in the particles and root_now
 void Physics::step_chain(Chain& c) {
     const float dt = 1.0f;  // param +0x220
@@ -411,18 +446,7 @@ void Physics::step_chain(Chain& c) {
         return;
     }
 
-    // colliders that pass the id lists, nearest to the pivot first, at most 16
-    XMVECTOR pivot = transform(XMVectorSetW(ld(c.pivot), 1), c.root_now);
-    std::vector<std::pair<float, const Collider*>> nearest;
-    for (auto& col : colliders_) {
-        if (c.has_include ? !std::binary_search(c.include.begin(), c.include.end(), col.id)
-                          : c.has_exclude && std::binary_search(c.exclude.begin(), c.exclude.end(), col.id))
-            continue;
-        nearest.push_back({XMVectorGetX(XMVector3Length(transform(pivot, col.slots[9].inverse))), &col});
-    }
-    std::stable_sort(nearest.begin(), nearest.end(), [](auto& a, auto& b) { return a.first < b.first; });
-    if (nearest.size() > MAX_COLLIDERS)
-        nearest.resize(MAX_COLLIDERS);
+    const std::vector<const Collider*> nearest = nearest_colliders(c, MAX_COLLIDERS);
     // fixed particles follow their bones; free ones get the root's motion since the last frame
     for (uint32_t i = 0; i < fixed; ++i) {
         Particle& p = particle(i);
@@ -465,7 +489,7 @@ void Physics::step_chain(Chain& c) {
             const XMVECTOR va = ld(a.vel), vb = ld(b.vel);
             XMVECTOR sa = va, sb = vb;
             float n = 1;
-            for (auto& [dist, col] : nearest) {
+            for (const Collider* col : nearest) {
                 if (col->flag_d4 && !col->flag_d5)
                     continue;
                 if (segment_test(*col, a, b, c.records[e.record_a], c.records[e.record_b], slot)) {
@@ -484,7 +508,7 @@ void Physics::step_chain(Chain& c) {
             const XMVECTOR v0 = ld(p.vel);
             XMVECTOR sum = v0;
             float n = 1;
-            for (auto& [dist, col] : nearest) {
+            for (const Collider* col : nearest) {
                 if (col->flag_d4 && !col->flag_d5)
                     continue;
                 if (point_test(*col, p, c.records[ri], slot)) {
@@ -537,7 +561,7 @@ void Physics::step_chain(Chain& c) {
             XMVECTOR sum = v0;
             float n = 1;
             for (int pass = 0; pass < extra_passes; ++pass)
-                for (auto& [dist, col] : nearest)
+                for (const Collider* col : nearest)
                     if (col->flag_d4 && point_test(*col, p, c.records[ri], slot)) {
                         sum += ld(p.vel);
                         p.vel = st(v0);
@@ -567,6 +591,180 @@ void Physics::step_chain(Chain& c) {
     c.prev_root = c.root_now;
 }
 
+// 140073490 and the write-back of 140077c40 for one cloth chain: springs on every edge, always 10 substeps,
+// sequential collisions (no averaging), normals from the triangles as up vectors, the pull back to the bind
+// shape by a fixed fraction with a rotation slerp, and the length limit again on a copy for the output
+void Physics::step_cloth(Chain& c) {
+    const float dt = 1.0f;     // param +0x220
+    const float shape = 1.0f;  // param +0x228
+    const XMMATRIX root = load(c.root_now);
+    auto particle = [&](uint32_t record) -> Particle& { return c.particles[c.records[record].particle]; };
+    const uint32_t count = uint32_t(c.records.size()), fixed = c.fixed;
+    if (c.reset) {
+        for (auto& p : c.particles) {
+            XMMATRIX m = load(p.anim);
+            p.pos = st(m.r[3]);
+            p.up = st(m.r[2]);
+            p.vel = p.acc = p.extra = XMFLOAT4(0, 0, 0, 0);
+        }
+        c.prev_root = c.root_now;
+        c.reset = false;
+        c.has_output = false;
+        return;
+    }
+
+    const std::vector<const Collider*> nearest = nearest_colliders(c, MAX_CLOTH_COLLIDERS);
+    for (uint32_t i = 0; i < fixed; ++i) {
+        Particle& p = particle(i);
+        p.extra = st((load(p.anim).r[3] - ld(p.pos)) / dt);
+    }
+    XMFLOAT4X4 m = store(XMMatrixInverse(nullptr, load(c.prev_root)) * root);
+    XMVECTOR w = XMVectorSet(m._23, m._31, m._12, 0);
+    XMVECTOR moved = root.r[3] - load(c.prev_root).r[3];
+    for (uint32_t i = fixed; i < count; ++i) {
+        Particle& p = particle(i);
+        XMVECTOR d = ld(p.pos) - root.r[3];
+        XMVECTOR e = XMVector3Cross(w, XMVector3Cross(w, d));
+        p.extra = st((moved * ld(c.translation_follow) - e * ld(c.rotation_follow)) / dt);
+    }
+
+    const XMVECTOR gravity_term = XMLoadFloat3(&gravity) * ld(c.gravity);
+    const XMVECTOR wind_v = XMLoadFloat3(&wind);
+    const float wind2 = dot3(wind_v, wind_v);
+    const float h = dt * 0.1f;  // ced5c
+    auto skip = [](const Collider* col) { return col->flag_d7 && col->flag_d4; };  // 140097f90, 140069e40
+    for (uint32_t slot = 0; slot < 10; ++slot) {
+        for (uint32_t i = 0; i < fixed; ++i) {
+            Particle& p = particle(i);
+            p.pos = st(ld(p.extra) * h + ld(p.pos));
+        }
+        for (uint32_t i = fixed; i < count; ++i) {
+            Particle& p = particle(i);
+            XMVECTOR acc = gravity_term;
+            // wind by the squared sine of its angle to the segment towards the parent
+            XMVECTOR d = ld(particle(c.records[i].parent).pos) - ld(p.pos);
+            float d2 = dot3(d, d);
+            if (wind2 > 1e-5f && d2 > 1e-5f) {  // cf020
+                XMVECTOR cr = XMVector3Cross(wind_v, d);
+                acc += wind_v * ld(c.wind) * (dot3(cr, cr) / (d2 * wind2));
+            }
+            acc -= ld(p.vel) * dt * ld(c.records[i].damping);
+            p.acc = st(acc);
+        }
+        // springs: (closing speed + stretch x stiffness) along the edge, stiffness +0x40 once any rest
+        // component is reached, else +0x30; shared between the ends by +0x10 / +0x20
+        for (const Edge& e : c.edges) {
+            Particle &a = c.particles[e.particle_a], &b = c.particles[e.particle_b];
+            XMVECTOR diff = ld(a.pos) - ld(b.pos);
+            float len = std::sqrt(dot3(diff, diff));
+            if (!(len > 1e-5f))
+                continue;
+            XMVECTOR n = diff / len;
+            float vn = dot3(n, ld(a.vel) - ld(b.vel));
+            const XMFLOAT4& r = e.rest;
+            bool stretched = r.x <= len || r.y <= len || r.z <= len || r.w <= len;
+            XMVECTOR k = ld(stretched ? e.stretch : e.compress);
+            XMVECTOR f = n * (XMVectorReplicate(vn) + (XMVectorReplicate(len) - ld(r)) * k);
+            a.acc = st(ld(a.acc) - f * ld(e.share_a));
+            b.acc = st(ld(b.acc) + f * ld(e.share_b));
+        }
+        for (uint32_t i = fixed; i < count; ++i) {
+            Particle& p = particle(i);
+            XMVECTOR vel = ld(p.acc) * h + ld(p.vel);
+            p.vel = st(vel);
+            p.pos = st(ld(p.extra) * h + (vel * h + ld(p.pos)));
+        }
+        for (uint16_t ei : c.collision_edges) {
+            const Edge& e = c.edges[ei];
+            Particle &a = c.particles[e.particle_a], &b = c.particles[e.particle_b];
+            for (const Collider* col : nearest)
+                if (!skip(col))
+                    segment_test(*col, a, b, c.records[e.record_a], c.records[e.record_b], slot);
+        }
+        for (uint16_t ri : c.point_nodes) {
+            Particle& p = particle(ri);
+            for (const Collider* col : nearest)
+                if (!skip(col))
+                    point_test(*col, p, c.records[ri], slot);
+        }
+    }
+
+    // length limit once either end moves at least param +0x30: only stretching, by moving the second end
+    auto limit = [](XMFLOAT4& a, XMFLOAT4& b, const XMFLOAT4& rest) {
+        XMVECTOR diff = ld(a) - ld(b);
+        float len = std::sqrt(dot3(diff, diff));
+        if (len > rest.x && len > rest.y && len > rest.z && len > rest.w)
+            b = st(ld(b) + diff / len * (XMVectorReplicate(len) - ld(rest)));
+    };
+    const XMFLOAT4& s = stretch_speed;
+    auto fast = [&](const Particle& p) {
+        float v = std::sqrt(dot3(ld(p.vel), ld(p.vel)));
+        return s.x <= v || s.y <= v || s.z <= v || s.w <= v;
+    };
+    for (uint16_t ei : c.distance_edges) {
+        const Edge& e = c.edges[ei];
+        Particle &a = c.particles[e.particle_a], &b = c.particles[e.particle_b];
+        if (fast(a) || fast(b))
+            limit(a.pos, b.pos, e.rest);
+    }
+
+    if (!c.triangles.empty()) {
+        for (auto& p : c.particles)
+            p.up = XMFLOAT4(0, 0, 0, 0);
+        for (size_t t = 0; t + 2 < c.triangles.size(); t += 3) {
+            Particle &p0 = c.particles[c.triangles[t]], &p1 = c.particles[c.triangles[t + 1]],
+                     &p2 = c.particles[c.triangles[t + 2]];
+            XMVECTOR n = xyz(normalize3(XMVector3Cross(ld(p1.pos) - ld(p0.pos), ld(p2.pos) - ld(p0.pos))));
+            for (Particle* p : {&p0, &p1, &p2})
+                p->up = st(ld(p->up) + n);
+        }
+    }
+
+    for (uint32_t i = fixed; i < count; ++i) {
+        const Record& r = c.records[i];
+        float t = shape * dt * r.shape, turn = r.turn * dt;
+        Particle& p = particle(i);
+        const Record& pr = c.records[r.parent];
+        Particle& parent = c.particles[pr.particle];
+        XMMATRIX now = frame_of(ld(parent.pos), ld(p.pos), ld(p.up));
+        XMMATRIX f = r.parent < fixed ? load(parent.anim)
+                                      : frame_of(ld(c.particles[c.records[pr.parent].particle].pos), ld(parent.pos),
+                                                 ld(parent.up));
+        XMMATRIX target = load(r.bind) * f;
+        XMVECTOR q = XMQuaternionSlerp(XMQuaternionRotationMatrix(now), XMQuaternionRotationMatrix(target), turn);
+        p.up = st(XMMatrixRotationQuaternion(q).r[2]);
+        p.pos = st(ld(p.pos) * (1 - t) + target.r[3] * t);
+    }
+
+    // write-back (140077c40): the length limit on a copy of the positions, then frames as for hair
+    std::vector<XMFLOAT4> out(c.particles.size());
+    for (size_t i = 0; i < c.particles.size(); ++i) {
+        const Particle& p = c.particles[i];
+        out[i] = XMFLOAT4(p.pos.x, p.pos.y, p.pos.z, 1);
+        if (!std::isfinite(p.pos.x) || !std::isfinite(p.pos.y) || !std::isfinite(p.pos.z) ||
+            !std::isfinite(p.up.x) || !std::isfinite(p.up.y) || !std::isfinite(p.up.z)) {
+            c.reset = true;
+            c.has_output = false;
+            return;
+        }
+    }
+    for (uint16_t ei : c.distance_edges) {
+        const Edge& e = c.edges[ei];
+        limit(out[e.particle_a], out[e.particle_b], e.rest);
+    }
+    c.output.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const Record& r = c.records[i];
+        if (i < fixed)
+            c.output[i] = c.particles[r.particle].anim;
+        else
+            c.output[i] = store(frame_of(ld(out[c.records[r.parent].particle]), ld(out[r.particle]),
+                                         ld(c.particles[r.particle].up)));
+    }
+    c.has_output = true;
+    c.prev_root = c.root_now;
+}
+
 void Physics::step(std::vector<Part>& parts, int steps) {
     for (auto& c : chains_) {
         const Part& part = parts[size_t(c.part)];
@@ -578,7 +776,7 @@ void Physics::step(std::vector<Part>& parts, int steps) {
         for (auto& col : colliders_)
             update_collider(col, parts);
         for (auto& c : chains_)
-            step_chain(c);
+            c.cloth ? step_cloth(c) : step_chain(c);
     }
     apply(parts);
 }

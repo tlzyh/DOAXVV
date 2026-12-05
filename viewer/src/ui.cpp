@@ -565,10 +565,10 @@ void motion_panel(AppState& app) {
             ImGui::TextDisabled("%s  %s", b.file->banks[b.bank].root.c_str(), b.hash.substr(0, 12).c_str());
     }
     ImGui::Separator();
-    if (ImGui::Checkbox("头发物理", &app.physics))
+    if (ImGui::Checkbox("头发和布料物理", &app.physics))
         app.character.reset_physics();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("游戏的头发求解器（ACSCLS 类型 3 的链），每秒 60 步");
+        ImGui::SetTooltip("游戏的头发求解器（ACSCLS 类型 3 的链）和布料求解器（类型 0 的链，裙子），每秒 60 步");
     if (app.physics) {
         ImGui::SameLine();
         ImGui::Checkbox("风", &app.wind);

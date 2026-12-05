@@ -1,6 +1,6 @@
-// Hair physics: the game's solver for type 3 chains of ACSCLS (阶段总结.md 15), ported from
-// FUN_14006dab0 / FUN_14006a510 and the collider functions with the same field offsets and the same order
-// of operations. One step is one game frame (dt = 1).
+// Hair and cloth physics: the game's solvers for type 3 (hair, FUN_14006dab0 / FUN_14006a510) and type 0
+// (cloth, FUN_140077c40 / FUN_140073490) chains of ACSCLS (阶段总结.md 15) and the collider functions,
+// ported with the same field offsets and the same order of operations. One step is one game frame (dt = 1).
 #pragma once
 
 #include <DirectXMath.h>
@@ -32,17 +32,19 @@ public:
     DirectX::XMFLOAT3 gravity = {0, -0.01f, 0};  // constructor 1400698e0
     DirectX::XMFLOAT3 wind = {0, 0, 0};          // param +0x10, set every frame by the game
     int extra_passes = 1;                        // param +0x27c
+    DirectX::XMFLOAT4 stretch_speed = {0, 0, 0, 0};  // param +0x30: cloth length limit only from this speed
 
 private:
     struct Record {
         DirectX::XMFLOAT4X4 bind;  // relative to the parent record's frame
         DirectX::XMFLOAT4 damping, restitution, tangent, push;
-        float shape = 0;
+        float shape = 0, turn = 0;  // +0x80 position, +0x84 (cloth) rotation pull back to the bind shape
         uint32_t bone = 0;
         uint16_t particle = 0, parent = 0;
     };
     struct Edge {
         DirectX::XMFLOAT4 rest;
+        DirectX::XMFLOAT4 share_a, share_b, compress, stretch;  // cloth springs
         uint16_t record_a = 0, record_b = 0, particle_a = 0, particle_b = 0;
     };
     struct Particle {
@@ -51,6 +53,8 @@ private:
     };
     struct Chain {
         int part = 0;
+        bool cloth = false;
+        std::vector<uint16_t> triangles;  // cloth: particle triples whose normals give the up vectors
         DirectX::XMFLOAT4 pivot, rotation_follow, gravity, translation_follow, wind;
         uint32_t root = 0;
         uint16_t substeps = 1, fixed = 0;
@@ -72,7 +76,7 @@ private:
         int part = 0;
         uint32_t node = 0, id = 0;
         int type = 0;  // 1 ellipsoid, 2 cylinder, 3 box
-        bool flag_d4 = false, flag_d5 = false;
+        bool flag_d4 = false, flag_d5 = false, flag_d7 = false;
         DirectX::XMFLOAT4X4 shape;
         Slot slots[10];
         DirectX::XMFLOAT4 rotation, scale, position;
@@ -81,6 +85,8 @@ private:
 
     void update_collider(Collider& c, const std::vector<Part>& parts);
     void step_chain(Chain& c);
+    void step_cloth(Chain& c);
+    std::vector<const Collider*> nearest_colliders(const Chain& c, size_t limit) const;
     bool point_test(const Collider& c, Particle& p, const Record& r, uint32_t slot) const;
     bool segment_test(const Collider& c, Particle& a, Particle& b, const Record& ra, const Record& rb,
                       uint32_t slot) const;
