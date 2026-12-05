@@ -230,3 +230,4 @@ paths.local.ini
 !/out/renderdoc/misaki/viewer/
 /out/renderdoc/misaki/viewer/*
 !/out/renderdoc/misaki/viewer/game.bmp
+doaxvv_viewer.ini
