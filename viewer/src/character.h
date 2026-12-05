@@ -2,6 +2,7 @@
 // posed by the banks of one official motion set (阶段总结.md 4.1, 10.4, 10.6).
 #pragma once
 
+#include "bust.h"
 #include "catalog.h"
 #include "gltf_model.h"
 #include "motion.h"
@@ -29,6 +30,8 @@ struct Part {
     std::shared_ptr<Texture> body_base;
     std::vector<char> body_skin;  // per material
     std::vector<uint8_t> acscls;  // raw ACSCLS block of the TMC (<glb>.acscls), empty without
+    std::vector<uint8_t> ywrkcls;  // raw YWRKCLS block (<glb>.ywrkcls)
+    std::vector<uint8_t> ywrkprm;  // the costume's jiggle parameter tdpack (<glb>.ywrkprm)
 };
 
 void show_variant(Part& part, int index);
@@ -105,11 +108,15 @@ public:
                 std::vector<DrawItem>& items, int debug_slot, const ModelMaterial* highlight, float wet = 0);
     std::vector<BoneSegment> skeleton() const;
 
-    // hair physics on the current pose: steps game frames (0 keeps the last result), then the bones
-    // below the simulated ones follow them
-    void simulate(int steps);
+    // hair physics and / or the body jiggle on the current pose: steps game frames (0 keeps the last
+    // result), then the bones below the simulated ones follow them
+    void simulate(int steps, bool hair, bool bust);
     Physics& physics() { return physics_; }
     void reset_physics() { physics_.reset(); }
+    Bust& bust() { return bust_; }
+    void reset_bust() { bust_.reset(); }
+    // char_id of the jiggle table rows (chr_data id) and the character's body colliders
+    void set_bust_character(int char_id, const std::vector<BodyCollider>& colliders);
 
 private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
@@ -125,5 +132,7 @@ private:
     std::map<std::filesystem::path, std::weak_ptr<GltfModel>> model_cache_;
     std::map<std::string, std::weak_ptr<MotionFile>> motion_cache_;
     Physics physics_;
+    Bust bust_;
+    int bust_char_ = 0;
     bool physics_stale_ = true;  // parts changed since the last build
 };

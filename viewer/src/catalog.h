@@ -16,6 +16,16 @@ struct CsvTable {
 
 bool read_csv(const std::filesystem::path& path, CsvTable& table, std::string& error);
 
+// one of the character's YWCL body colliders on the motion skeleton (body_colliders.csv, tools\export_ywcl.py)
+struct BodyCollider {
+    enum Shape { Box, Sphere, Capsule };  // the collision world's type numbers
+    std::string bone;
+    Shape shape = Sphere;
+    uint32_t bits = 0;  // file ignore bits
+    std::array<float, 3> pos{}, size{}, axis{};  // size: radius / half length and radius / half extents
+    std::array<float, 4> quat{0, 0, 0, 1};
+};
+
 struct CharacterEntry {
     int row = 0;
     int char_id = 0;  // the game's character number (chr_characters.csv char_id)
@@ -26,6 +36,7 @@ struct CharacterEntry {
     std::string body_base;
     std::string body_layout;
     std::vector<float> skin, skin_sss;  // ChrMisc Skin (5) and SkinSss (2), from bodybase.csv
+    std::vector<BodyCollider> colliders;
 };
 
 struct CostumeEntry {

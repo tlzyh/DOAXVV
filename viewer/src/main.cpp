@@ -128,6 +128,8 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
     for (auto& [name, s] : character.body_scale())
         std::fprintf(f, " %s %.3f %.3f %.3f;", name.c_str(), s.x, s.y, s.z);
     std::fprintf(f, "\n");
+    if (app.bust)
+        std::fprintf(f, "%s", character.bust().describe().c_str());
     std::fprintf(f, "draw items %d\n", int(draw_count));
     // one line per material of the game render mode: family, PBS type and where it came from
     std::vector<const GameMaterial*> listed;
@@ -175,6 +177,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> hide_meshes;  // --hide-mesh, repeatable: mesh names hidden in every part
     bool show_ui = true, show_skeleton = false, camera_override = false, body_scale = true, start_home = false;
     bool start_physics = false;  // --physics: hair physics on (a screenshot then takes one step per frame)
+    bool start_bust = false;     // --bust: body jiggle on, likewise
     CameraState camera;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -232,6 +235,8 @@ int main(int argc, char** argv) {
             start_pose = std::atoi(argv[++i]);
         else if (arg == "--physics")
             start_physics = true;
+        else if (arg == "--bust")
+            start_bust = true;
         else if (arg == "--shot-frames" && has_value)
             shot_frames = std::max(1, std::atoi(argv[++i]));
     }
@@ -289,6 +294,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_InitForD3D(window);
     ImGui_ImplDX11_Init(renderer.device(), renderer.context());
 
+    app.character.bust().load_table(out_dir / "catalog" / "ywrk_chartab.bin");
     if (!app.catalog.load(out_dir, error))
         app.status = error;
     else if (!app.catalog.characters.empty()) {
@@ -333,6 +339,7 @@ int main(int argc, char** argv) {
     if (!screenshot.empty())
         app.playing = false;
     app.physics = start_physics;
+    app.bust = start_bust;
     int frame_number = 0;
 
     std::vector<XMFLOAT4X4> joints;

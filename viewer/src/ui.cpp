@@ -124,7 +124,7 @@ void pose_character(AppState& app) {
 }
 
 void simulate_physics(AppState& app, float seconds, int fixed_steps) {
-    if (!app.physics)
+    if (!app.physics && !app.bust)
         return;
     int steps = fixed_steps;
     if (steps < 0) {
@@ -138,7 +138,7 @@ void simulate_physics(AppState& app, float seconds, int fixed_steps) {
     float t = app.physics_time;
     float strength = 0.0895f + 0.0215f * std::sin(t * 1.57f);
     DirectX::XMFLOAT3 wind(0.765f * strength, 0.003f * std::sin(t * 2.3f), -0.644f * strength);    app.character.physics().wind = app.wind ? wind : DirectX::XMFLOAT3(0, 0, 0);
-    app.character.simulate(steps);
+    app.character.simulate(steps, app.physics, app.bust);
 }
 
 bool home_idle(AppState& app) {
@@ -578,6 +578,19 @@ void motion_panel(AppState& app) {
         Physics& ph = app.character.physics();
         ImGui::TextDisabled("%zu 条链, %zu 个碰撞体", ph.chain_count(), ph.collider_count());
     }
+    if (ImGui::Checkbox("身体晃动", &app.bust))
+        app.character.reset_bust();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("游戏的胸、臀、腿晃动（BustControl，YWRKCLS 的链和泳装的参数包），每秒 60 步；\n"
+                          "和角色的身体碰撞体（YWCL：手、臂、腿、胸盒等）及两侧胸之间有接触");
+    if (app.bust) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("重置##bust"))
+            app.character.reset_bust();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu 条链, %zu 个身体碰撞体", app.character.bust().chain_count(),
+                            app.character.bust().body_count());
+    }
     ImGui::End();
 }
 
@@ -922,6 +935,7 @@ void select_character(AppState& app, int index) {
     app.costume_glb = first("cos");
     app.hair_glb = first("hair");
     app.status.clear();
+    app.character.set_bust_character(ch.char_id, ch.colliders);
     auto scale = app.catalog.body_scales.find(ch.char_id);
     app.character.set_body_scale(scale != app.catalog.body_scales.end() ? scale->second
                                                                         : std::map<int, std::array<float, 3>>{});

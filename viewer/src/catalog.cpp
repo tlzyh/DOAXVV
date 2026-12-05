@@ -115,6 +115,36 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
                 }
     }
 
+    // optional: run tools\export_ywcl.py
+    CsvTable cols;
+    std::string col_error;
+    if (read_csv(catalog / "body_colliders.csv", cols, col_error)) {
+        int l_row = cols.column("row"), l_bone = cols.column("bone"), l_shape = cols.column("shape"),
+            l_bits = cols.column("bits"), l_pos = cols.column("pos"), l_quat = cols.column("quat"),
+            l_size = cols.column("size"), l_axis = cols.column("axis");
+        auto values = [](const std::string& text, float* out, int n) {
+            std::istringstream in(text);
+            for (int i = 0; i < n && in >> out[i]; ++i) {
+            }
+        };
+        if (l_row >= 0 && l_bone >= 0 && l_shape >= 0 && l_bits >= 0 && l_pos >= 0 && l_quat >= 0 && l_size >= 0 &&
+            l_axis >= 0)
+            for (auto& r : cols.rows) {
+                BodyCollider c;
+                c.bone = r[l_bone];
+                c.shape = r[l_shape] == "box" ? BodyCollider::Box
+                          : r[l_shape] == "capsule" ? BodyCollider::Capsule : BodyCollider::Sphere;
+                c.bits = uint32_t(std::stoul(r[l_bits], nullptr, 16));
+                values(r[l_pos], c.pos.data(), 3);
+                values(r[l_quat], c.quat.data(), 4);
+                values(r[l_size], c.size.data(), 3);
+                values(r[l_axis], c.axis.data(), 3);
+                for (auto& ch : characters)
+                    if (ch.row == to_int(r[l_row]))
+                        ch.colliders.push_back(c);
+            }
+    }
+
     // optional (tools\chr_data.py): id = (body part << 16) | character, then three float bit patterns
     CsvTable scales;
     std::string scale_error;

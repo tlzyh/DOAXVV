@@ -181,16 +181,21 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
         part.variants.clear();
     if (role == PartRole::Costume)
         apply_body_base(part);
-    std::filesystem::path acscls = path;
-    acscls.replace_extension(".acscls");
-    if (std::FILE* f = _wfopen(acscls.c_str(), L"rb")) {
-        std::fseek(f, 0, SEEK_END);
-        part.acscls.resize(size_t(std::max(0L, std::ftell(f))));
-        std::fseek(f, 0, SEEK_SET);
-        if (std::fread(part.acscls.data(), 1, part.acscls.size(), f) != part.acscls.size())
-            part.acscls.clear();
-        std::fclose(f);
-    }
+    auto sidecar = [&](const char* extension, std::vector<uint8_t>& bytes) {
+        std::filesystem::path file = path;
+        file.replace_extension(extension);
+        if (std::FILE* f = _wfopen(file.c_str(), L"rb")) {
+            std::fseek(f, 0, SEEK_END);
+            bytes.resize(size_t(std::max(0L, std::ftell(f))));
+            std::fseek(f, 0, SEEK_SET);
+            if (std::fread(bytes.data(), 1, bytes.size(), f) != bytes.size())
+                bytes.clear();
+            std::fclose(f);
+        }
+    };
+    sidecar(".acscls", part.acscls);
+    sidecar(".ywrkcls", part.ywrkcls);
+    sidecar(".ywrkprm", part.ywrkprm);
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;
@@ -202,6 +207,7 @@ bool Character::set_motion(const std::vector<std::pair<std::string, std::string>
                            std::string& error) {
     banks_.clear();
     physics_.reset();
+    bust_.reset();
     for (auto& [hash, kind] : banks) {
         auto it = motion_files.find(hash);
         if (it == motion_files.end()) {
@@ -499,22 +505,44 @@ void Character::gather(Renderer& renderer, const XMMATRIX& view, std::vector<XMF
     }
 }
 
-void Character::simulate(int steps) {
+void Character::set_bust_character(int char_id, const std::vector<BodyCollider>& colliders) {
+    physics_stale_ = true;
+    bust_char_ = char_id;
+    bust_.set_body(colliders);
+}
+
+void Character::simulate(int steps, bool hair, bool bust) {
     if (physics_stale_) {
         physics_.build(parts_);
+        bust_.build(parts_, bust_char_);
         physics_stale_ = false;
     }
-    if (physics_.empty())
+    hair = hair && !physics_.empty();
+    bust = bust && !bust_.empty();
+    if (!hair && !bust)
         return;
-    if (steps > 0)
-        physics_.step(parts_, steps);
-    else
-        physics_.apply(parts_);
+    // the game runs BustControl before the hair (both only read the body)
+    if (bust) {
+        if (steps > 0)
+            bust_.step(parts_, steps);
+        else
+            bust_.apply(parts_);
+    }
+    if (hair) {
+        if (steps > 0)
+            physics_.step(parts_, steps);
+        else
+            physics_.apply(parts_);
+    }
     // nodes below a simulated bone that the simulation does not move keep their local transform
-    const auto& driven = physics_.driven();
-    for (size_t pi = 0; pi < parts_.size() && pi < driven.size(); ++pi) {
+    for (size_t pi = 0; pi < parts_.size(); ++pi) {
         Part& p = parts_[pi];
         const auto& nodes = p.model->nodes;
+        std::vector<char> driven(nodes.size(), 0);
+        for (const auto* source : {hair ? &physics_.driven() : nullptr, bust ? &bust_.driven() : nullptr})
+            if (source && pi < source->size())
+                for (size_t i = 0; i < nodes.size() && i < (*source)[pi].size(); ++i)
+                    driven[i] |= (*source)[pi][i];
         std::vector<char> moved(nodes.size(), 0);
         std::vector<int> stack;
         for (size_t i = 0; i < nodes.size(); ++i)
@@ -524,7 +552,7 @@ void Character::simulate(int steps) {
             int i = stack.back();
             stack.pop_back();
             int parent = nodes[i].parent;
-            if (driven[pi][i]) {
+            if (driven[i]) {
                 moved[i] = 1;
             } else if (parent >= 0 && moved[parent]) {
                 XMFLOAT4X4 local = p.local[i];
