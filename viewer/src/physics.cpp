@@ -188,7 +188,7 @@ XMMATRIX frame_of(FXMVECTOR row1_to, FXMVECTOR pos, FXMVECTOR up) {
     return XMMATRIX(x, y, z, XMVectorSetW(pos, 1));
 }
 
-constexpr uint32_t CHAIN_CLOTH = 0, CHAIN_HAIR = 3;
+constexpr uint32_t CHAIN_CLOTH = 0, CHAIN_RIBBON = 1, CHAIN_HAIR = 3;
 constexpr size_t MAX_COLLIDERS = 16, MAX_CLOTH_COLLIDERS = 32;  // c7b7c, c8888
 
 }  // namespace
@@ -226,14 +226,15 @@ void Physics::build(const std::vector<Part>& parts) {
             for (uint32_t i = 0; triples && i < count; ++i) {
                 size_t cb = entry(b, e0, i);
                 uint32_t type = b.u32(triples + 12 * size_t(i));
-                if ((type != CHAIN_HAIR && type != CHAIN_CLOTH) || !cb)
+                if ((type != CHAIN_HAIR && type != CHAIN_CLOTH && type != CHAIN_RIBBON) || !cb)
                     continue;
                 size_t sub0 = entry(b, cb, 0), sub1 = entry(b, cb, 1);
                 if (!sub0 || !sub1)
                     continue;
                 Chain c;
                 c.part = pi;
-                c.cloth = type == CHAIN_CLOTH;
+                c.type = type;
+                const bool cloth = type == CHAIN_CLOTH;
                 c.pivot = b.vec(cb + 0x30);
                 c.rotation_follow = b.vec(cb + 0x50);
                 c.gravity = b.vec(cb + 0x60);
@@ -291,13 +292,13 @@ void Physics::build(const std::vector<Part>& parts) {
                 for (uint16_t e : c.distance_edges)
                     ok = ok && e < edges;
                 // 140098060: one sub-block lists the only collider ids, else another the excluded ones
-                // (hair 3 and 2; cloth 4 and 3, its sub-block 2 being the triangles)
-                size_t inc = entry(b, cb, c.cloth ? 4 : 3), exc = entry(b, cb, c.cloth ? 3 : 2);
+                // (hair and ribbon 3 and 2; cloth 4 and 3, its sub-block 2 being the triangles)
+                size_t inc = entry(b, cb, cloth ? 4 : 3), exc = entry(b, cb, cloth ? 3 : 2);
                 c.has_exclude = exc != 0;
                 c.has_include = inc != 0;
                 c.exclude = list<uint32_t>(b, exc);
                 c.include = list<uint32_t>(b, inc);
-                if (size_t tri = c.cloth ? entry(b, cb, 2) : 0) {
+                if (size_t tri = cloth ? entry(b, cb, 2) : 0) {
                     size_t tat = data(b, tri);
                     uint32_t n = b.u32(tri + 0x14);
                     for (uint32_t t = 0; tat && ok && t < 3 * n; ++t) {
@@ -632,7 +633,8 @@ void Physics::step_cloth(Chain& c) {
     const XMVECTOR wind_v = XMLoadFloat3(&wind);
     const float wind2 = dot3(wind_v, wind_v);
     const float h = dt * 0.1f;  // ced5c
-    auto skip = [](const Collider* col) { return col->flag_d7 && col->flag_d4; };  // 140097f90, 140069e40
+    // cloth only (140097f90, 140069e40); the ribbon solver 14007f670 tests every collider
+    auto skip = [&](const Collider* col) { return c.type == CHAIN_CLOTH && col->flag_d7 && col->flag_d4; };
     for (uint32_t slot = 0; slot < 10; ++slot) {
         for (uint32_t i = 0; i < fixed; ++i) {
             Particle& p = particle(i);
@@ -776,7 +778,7 @@ void Physics::step(std::vector<Part>& parts, int steps) {
         for (auto& col : colliders_)
             update_collider(col, parts);
         for (auto& c : chains_)
-            c.cloth ? step_cloth(c) : step_chain(c);
+            c.type == CHAIN_HAIR ? step_chain(c) : step_cloth(c);
     }
     apply(parts);
 }

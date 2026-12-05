@@ -1,5 +1,6 @@
-// Hair and cloth physics: the game's solvers for type 3 (hair, FUN_14006dab0 / FUN_14006a510) and type 0
-// (cloth, FUN_140077c40 / FUN_140073490) chains of ACSCLS (阶段总结.md 15) and the collider functions,
+// Hair and cloth physics: the game's solvers for type 3 (hair, FUN_14006dab0 / FUN_14006a510), type 0
+// (cloth, FUN_140077c40 / FUN_140073490) and type 1 (ribbon, FUN_140083630 / FUN_14007f670, the same
+// template) chains of ACSCLS (阶段总结.md 15) and the collider functions,
 // ported with the same field offsets and the same order of operations. One step is one game frame (dt = 1).
 #pragma once
 
@@ -53,7 +54,7 @@ private:
     };
     struct Chain {
         int part = 0;
-        bool cloth = false;
+        uint32_t type = 3;  // ACSCLS chain type: 3 hair, 0 cloth, 1 ribbon (cloth's solver without triangles)
         std::vector<uint16_t> triangles;  // cloth: particle triples whose normals give the up vectors
         DirectX::XMFLOAT4 pivot, rotation_follow, gravity, translation_follow, wind;
         uint32_t root = 0;
