@@ -37,41 +37,16 @@ float4 alpha_tested(float4 texel)
 GBuffer ps_cloth(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
-    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb) * p.color;
+    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb);
     float3 n = apply_normal_map(f, sample_slot(tex1, p, 1).xyz);
     return gbuffer(albedo, n, sample_slot(tex2, p, 2));
-}
-
-// ps_f206f4f40ef4 (scene cards) sharpens the alpha when gMaterialParam.z != 0. Cloth-flat
-// materials from the character captures leave z at 0, and then this is the plain test.
-float scene_alpha(PSIn p, float alpha)
-{
-    if (material_param.z == 0)
-        return alpha;
-    float2 uv = pick_uv(p, uv_set[0]);
-    float2 dx = ddx_coarse(uv), dy = ddy_coarse(uv);
-    float s = max(log(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)) * 0.5, 0);
-    s = s * 0.25 + 1;
-    float scaled = alpha * s;
-    float a = (scaled - material_param.w) / max(abs(ddx_coarse(scaled)) + abs(ddy_coarse(scaled)), 0.0001);
-    return a + 0.5;
 }
 
 GBuffer ps_cloth_flat(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
-    float4 texel = sample_slot(tex0, p, 0);
-    clip(scene_alpha(p, texel.a) - hdr_rate.x);
-    float3 albedo = material_color(texel.rgb) * p.color;
+    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb);
     return gbuffer(albedo, f.n, sample_slot(tex1, p, 1));
-}
-
-// Depth-only sun shadow. Opaque cloth has gHDRRate.x = 0, so the test keeps the whole triangle;
-// masked cards discard the same texels the G-buffer does.
-void ps_shadow(PSIn p)
-{
-    float4 texel = sample_slot(tex0, p, 0);
-    clip(scene_alpha(p, texel.a) - hdr_rate.x);
 }
 
 // The 2-slice normal volumes are two 2D textures here (tex2 slice 0, tex5 slice 1); slice z of the

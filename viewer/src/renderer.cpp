@@ -52,7 +52,6 @@ std::vector<D3D11_INPUT_ELEMENT_DESC> vertex_elements() {
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv0), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv1), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv2), D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof(Vertex, joints), D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"BLENDINDICES", 1, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof(Vertex, joints) + 4, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"BLENDINDICES", 2, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof(Vertex, joints) + 8, D3D11_INPUT_PER_VERTEX_DATA, 0},

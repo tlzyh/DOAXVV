@@ -30,7 +30,7 @@ struct ViewSettings {
     bool photo = false;
 };
 
-enum class RenderMode { Simple, Game, World };
+enum class RenderMode { Simple, Game };
 
 // 手型: the motion's own hand banks, fixed shapes of the hand shape file, or the bind pose
 enum class HandMode { Follow, Fixed, Bind };
@@ -55,15 +55,6 @@ struct AppState {
     CameraState camera;
     RenderMode render = RenderMode::Game;
     GameScene scene;
-    // Full preview of the daytime beach capture. Separate from `scene`, so the game mode's
-    // lights and materials stay as they are for comparison.
-    GameScene beach;
-    std::string beach_error;
-    bool beach_tried = false;
-    Part stage;
-    bool stage_loaded = false;
-    std::string stage_error;
-    std::filesystem::path out_dir;
     GameRenderer game;
     GameView game_view;
     std::string scene_error;

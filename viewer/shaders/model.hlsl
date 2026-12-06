@@ -46,7 +46,6 @@ struct VSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
-    float3 color : COLOR0;
     uint4 j0 : BLENDINDICES0;
     uint4 j1 : BLENDINDICES1;
     uint4 j2 : BLENDINDICES2;
@@ -64,7 +63,6 @@ struct PSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
-    float3 color : COLOR0;
 };
 
 float4x4 joint_matrix(uint index)
@@ -91,7 +89,6 @@ PSIn vs_main(VSIn v)
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.uv2 = v.uv2;
-    o.color = v.color;
     return o;
 }
 
@@ -113,7 +110,6 @@ float4 channel_view(float4 c)
 float4 ps_main(PSIn p, bool front : SV_IsFrontFace) : SV_Target
 {
     float4 base = (flags & 1) ? color_map.Sample(linear_sampler, pick_uv(p, color_uv)) : float4(0.8, 0.8, 0.8, 1);
-    base.rgb *= p.color;
     if (flags & 16)
         base.rgb = lerp(base.rgb, wet_color_map.Sample(linear_sampler, pick_uv(p, color_uv)).rgb, wet);
     // skin color alpha is a shading mask, not opacity (阶段总结.md 8); only mask / blend use it

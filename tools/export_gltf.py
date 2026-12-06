@@ -305,28 +305,8 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
     def texture_id(index):
         if index in texture_ids:
             return texture_ids[index]
-        if index >= view.texture_count():
+        if not textures or index >= view.texture_count():
             return None
-        tex_dir = layout.tex_dir(glb_path)
-        filename = "%02d.png" % index
-        # --no-textures keeps a glb that points at pngs already written by an earlier export
-        if not textures:
-            if not os.path.exists(os.path.join(tex_dir, filename)):
-                texture_ids[index] = None
-                return None
-            extras = {"tmcl_texture": index}
-            slices = []
-            layer = 1
-            while os.path.exists(os.path.join(tex_dir, "%02d_%d.png" % (index, layer))):
-                slices.append(os.path.basename(tex_dir) + "/%02d_%d.png" % (index, layer))
-                layer += 1
-            if slices:
-                extras["slices"] = slices
-            doc["images"].append({"uri": os.path.basename(tex_dir) + "/" + filename, "mimeType": "image/png",
-                                  "extras": extras})
-            doc["textures"].append({"sampler": 0, "source": len(doc["images"]) - 1})
-            texture_ids[index] = len(doc["textures"]) - 1
-            return texture_ids[index]
         data = view.texture(index)
         try:
             rgba, _fmt = decode_dds(data)
@@ -428,12 +408,6 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
                     tangent[:, :3] = unit(tangent[:, :3])
                     tangent[:, 3] = np.where(tangent[:, 3] < 0, -1.0, 1.0)
                     attrs["TANGENT"] = gltf.accessor(tangent, "VEC4", FLOAT)
-                if ("color", 0) in raw:
-                    # scene cards (ps_55 / ps_f206) multiply the albedo by this; characters are usually white
-                    color = np.asarray(raw[("color", 0)], dtype=np.float32)
-                    if np.issubdtype(raw[("color", 0)].dtype, np.integer) or np.nanmax(color) > 1.5:
-                        color = color / 255.0
-                    attrs["COLOR_0"] = gltf.accessor(np.ascontiguousarray(color[:, :3]), "VEC3", FLOAT)
                 for number, uv in enumerate(uv_sets(raw)):
                     attrs["TEXCOORD_%d" % number] = gltf.accessor(uv, "VEC2", FLOAT)
                 if mesh_node is not None:

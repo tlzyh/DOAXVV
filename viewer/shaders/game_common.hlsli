@@ -28,30 +28,6 @@ cbuffer GameFrame : register(b0)
     uint debug_view;
     uint frame_flags;         // GameFrameFlags
     uint2 frame_pad;
-    // stage pixels only (stencil & 12 == 8). Character lighting does not read past frame_pad.
-    float4 env_light_dir[3];
-    float4 env_light_color[3];
-    float4 env_hemi_dir;
-    float4 env_hemi_sky;
-    float4 env_hemi_ground;
-    float4 fog_distance;      // xy start, zw scale
-    float4 fog_density;       // xy weights of the two distance terms
-    float4 fog_middle;
-    float4 fog_far;
-    float4 height_distance;
-    float4 height_density;
-    float4 height_middle;
-    float4 height_far;
-    float4 scatter_sun_dir;    // character space, towards the sun
-    float4 scatter_sun_color;
-    float4 scatter_out;        // rgb extinction
-    float4 scatter_ray;        // xyz, w phase weight
-    float4 scatter_mie;        // xyz, w
-    row_major float4x4 shadow_vp[3]; // three sun cascades
-    float4 shadow_splits;           // xyz view depth
-    float4 shadow_character;        // gShadowDensityFactor[0]
-    float4 shadow_sun;              // gShadowDensityFactor[1]
-    float4 shadow_fill;             // gShadowDotDensityFactor[1]
 };
 
 cbuffer GameDraw : register(b1)
@@ -83,7 +59,6 @@ static const uint FRAME_NORMAL_MAPS = 1;
 static const uint FRAME_TONE_CURVE = 2;
 static const uint FRAME_BLOOM = 4;
 static const uint FRAME_SSS = 8;
-static const uint FRAME_SHADOW = 16;
 
 static const uint DRAW_NORMAL_MAP = 1;
 static const uint DRAW_SPEC_MAP = 2;
@@ -160,7 +135,6 @@ struct VSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
-    float3 color : COLOR0;
     uint4 j0 : BLENDINDICES0;
     uint4 j1 : BLENDINDICES1;
     uint4 j2 : BLENDINDICES2;
@@ -178,7 +152,6 @@ struct PSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
-    float3 color : COLOR0;
 };
 
 float4x4 joint_matrix(uint index)
@@ -205,7 +178,6 @@ PSIn vs_main(VSIn v)
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.uv2 = v.uv2;
-    o.color = v.color;
     return o;
 }
 

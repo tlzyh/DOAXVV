@@ -49,7 +49,6 @@ FAMILIES = {
     "ps_55b76df67077": ("cloth", []),
     "ps_e627c091ff75": ("cloth", []),  # cloth with the alpha test against gHDRRate.x
     "ps_d0fb033099aa": ("cloth_flat", []),
-    "ps_f206f4f40ef4": ("cloth_flat", []),  # scene cards: vertex normal, spec in t1, sharpened alpha
     "ps_524852116c9f": ("wet_cloth", []),
     "ps_c89ae5936261": ("skin", []),
     "ps_b4bf46237b69": ("hair", []),
@@ -156,30 +155,6 @@ def unit(v):
 
 def r6(v):
     return [round(float(x), 6) for x in v]
-
-
-def fog_block(fog, height_plane):
-    """gSceneFogParam plus gInvViewY. The environment lighting branch applies this; character pixels do not."""
-    def vec(name):
-        v = fog.get(name, [0, 0, 0, 0])
-        return r6(v if isinstance(v, list) else [v])
-
-    return {"distance": vec("gFogDistance"), "density": vec("gFogDensity"), "middle": vec("gFogMiddle"),
-            "far": vec("gFogFarMiddle"), "height_distance": vec("gHeightFogDistance"),
-            "height_density": vec("gHeightFogDensity"), "height_middle": vec("gHeightFogMiddle"),
-            "height_far": vec("gHeightFogFarMiddle"), "height_plane": r6(height_plane)}
-
-
-def scatter_block(fog, world_to_char, view_to_world):
-    """gLScatter* of the environment branch, sun direction in character space. Bit 256 of the material flags."""
-    def vec(name, n):
-        v = fog.get(name, [0, 0, 0, 0])
-        v = v if isinstance(v, list) else [v]
-        return r6(list(v)[:n])
-
-    sun = fog.get("gLScatterSunDir", [0, 1, 0, 0])
-    return {"sun_dir": r6(world_to_char(view_to_world(sun))), "sun_color": vec("gLScatterSunColor", 3),
-            "out": vec("gLScatterOutTmp", 3), "ray": vec("gLScatterRayTmp", 4), "mie": vec("gLScatterMieTmp", 4)}
 
 
 def main():
@@ -337,8 +312,6 @@ def main():
                   "weights": [round(w[0], 6) for w in array(blur, "Weight")], "step": round(blur_step, 6)},
         "sss": {"blur_param": [r6(v) for v in array(sss, "gBlurParam")],
                 "kernel": [r6(v) for v in array(sss, "gKernel")], "rate": r6(sss["gRateParam"])},
-        "fog": fog_block(flatten(cbuffer(cs, "gSceneFogParam")), g.get("gInvViewY", [0, 1, 0, 0])),
-        "scatter": scatter_block(flatten(cbuffer(cs, "gSceneFogParam")), world_to_char, view_to_world),
         "suntan": suntan,
         "pbs": pbs,
         "materials": materials,
