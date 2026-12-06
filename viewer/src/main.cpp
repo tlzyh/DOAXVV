@@ -560,13 +560,23 @@ int main(int argc, char** argv) {
                                         XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1), eye)));
             game.camera_forward = XMFLOAT4(forward.x, forward.y, forward.z, 0);
             shown.fill_frame(game);
+            if (world) {
+                XMVECTOR to_light = XMVector3Normalize(XMLoadFloat4(&game.env_light_dir[0]));
+                if (XMVectorGetX(XMVector3LengthSq(to_light)) < 0.25f)
+                    to_light = XMVectorSet(0.3f, 0.9f, 0.3f, 0);
+                XMVECTOR up = std::fabs(XMVectorGetY(to_light)) > 0.85f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0);
+                XMVECTOR focus = XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1);
+                XMMATRIX shadow_view = XMMatrixLookAtRH(XMVectorAdd(focus, XMVectorScale(to_light, 40)), focus, up);
+                XMMATRIX shadow_proj = XMMatrixOrthographicRH(40, 40, 1, 90);
+                XMStoreFloat4x4(&game.shadow_vp, XMMatrixMultiply(shadow_view, shadow_proj));
+            }
             game.depth_param.x = near_plane;
             game.depth_param.y = far_plane;
             game.depth_param.z = 2 * std::tan(cam.fov * 0.5f);
             const GameView& g = app.game_view;
             game.debug_view = uint32_t(g.debug_view);
             game.flags = (g.normal_maps ? GameUseNormalMaps : 0) | (g.tone_curve ? GameToneCurve : 0) |
-                         (g.bloom ? GameBloom : 0) | (g.sss ? GameSss : 0);
+                         (g.bloom ? GameBloom : 0) | (g.sss ? GameSss : 0) | (world ? GameShadow : 0);
             app.game.render(renderer, shown, game_items, game, v.background);
         } else if (app.render == RenderMode::World) {
             renderer.begin_frame(clear);

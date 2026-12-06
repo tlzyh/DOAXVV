@@ -96,7 +96,8 @@ bool GameRenderer::reload(Renderer& renderer, std::string& log) {
     auto fvs = renderer.compile(post, "vs_fullscreen", "vs_5_0", log);
     auto sss = renderer.compile(post, "ps_sss", "ps_5_0", log), bright = renderer.compile(post, "ps_bright", "ps_5_0", log);
     auto blur = renderer.compile(post, "ps_blur", "ps_5_0", log), tone = renderer.compile(post, "ps_tonemap", "ps_5_0", log);
-    if (!vs || !cs || !fvs || !sss || !bright || !blur || !tone ||
+    auto shadow = renderer.compile(gbuffer, "ps_shadow", "ps_5_0", log);
+    if (!vs || !cs || !fvs || !sss || !bright || !blur || !tone || !shadow ||
         std::any_of(std::begin(family), std::end(family), [](auto& b) { return !b; }))
         return false;
 
@@ -107,13 +108,14 @@ bool GameRenderer::reload(Renderer& renderer, std::string& log) {
     ComPtr<ID3D11VertexShader> new_vs, new_fvs;
     ComPtr<ID3D11InputLayout> new_layout;
     ComPtr<ID3D11ComputeShader> new_cs;
-    ComPtr<ID3D11PixelShader> new_family[int(GameFamily::Count)], new_sss, new_bright, new_blur, new_tone;
+    ComPtr<ID3D11PixelShader> new_family[int(GameFamily::Count)], new_sss, new_bright, new_blur, new_tone, new_shadow;
     bool ok = SUCCEEDED(device_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &new_vs)) &&
               SUCCEEDED(device_->CreateInputLayout(elements.data(), UINT(elements.size()), vs->GetBufferPointer(),
                                                    vs->GetBufferSize(), &new_layout)) &&
               SUCCEEDED(device_->CreateVertexShader(fvs->GetBufferPointer(), fvs->GetBufferSize(), nullptr, &new_fvs)) &&
               SUCCEEDED(device_->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &new_cs)) &&
-              ps(sss.Get(), new_sss) && ps(bright.Get(), new_bright) && ps(blur.Get(), new_blur) && ps(tone.Get(), new_tone);
+              ps(sss.Get(), new_sss) && ps(bright.Get(), new_bright) && ps(blur.Get(), new_blur) && ps(tone.Get(), new_tone) &&
+              ps(shadow.Get(), new_shadow);
     for (int f = 0; ok && f < int(GameFamily::Count); ++f)
         ok = ps(family[f].Get(), new_family[f]);
     if (!ok) {
@@ -130,6 +132,7 @@ bool GameRenderer::reload(Renderer& renderer, std::string& log) {
     bright_ps_ = new_bright;
     blur_ps_ = new_blur;
     tonemap_ps_ = new_tone;
+    shadow_ps_ = new_shadow;
     if (!frame_cb_)
         create_states(renderer);
     return true;
@@ -150,6 +153,10 @@ void GameRenderer::create_states(Renderer& renderer) {
     device_->CreateRasterizerState(&raster, &cull_none_);
     raster.CullMode = D3D11_CULL_BACK;
     device_->CreateRasterizerState(&raster, &cull_back_);
+    raster.CullMode = D3D11_CULL_NONE;
+    raster.DepthBias = 1000;
+    raster.SlopeScaledDepthBias = 2;
+    device_->CreateRasterizerState(&raster, &shadow_rs_);
 
     D3D11_DEPTH_STENCIL_DESC ds{};
     ds.DepthEnable = TRUE;
@@ -197,6 +204,28 @@ void GameRenderer::create_states(Renderer& renderer) {
     sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     device_->CreateSamplerState(&sampler, &clamp_);
+    sampler.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+    sampler.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+    sampler.MaxAnisotropy = 1;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    device_->CreateSamplerState(&sampler, &shadow_samp_);
+
+    D3D11_TEXTURE2D_DESC shadow{};
+    shadow.Width = shadow.Height = 2048;
+    shadow.MipLevels = shadow.ArraySize = 1;
+    shadow.Format = DXGI_FORMAT_R32_TYPELESS;
+    shadow.SampleDesc.Count = 1;
+    shadow.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    D3D11_DEPTH_STENCIL_VIEW_DESC sdsv{};
+    sdsv.Format = DXGI_FORMAT_D32_FLOAT;
+    sdsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    D3D11_SHADER_RESOURCE_VIEW_DESC ssrv{};
+    ssrv.Format = DXGI_FORMAT_R32_FLOAT;
+    ssrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    ssrv.Texture2D.MipLevels = 1;
+    device_->CreateTexture2D(&shadow, nullptr, &shadow_tex_);
+    device_->CreateDepthStencilView(shadow_tex_.Get(), &sdsv, &shadow_dsv_);
+    device_->CreateShaderResourceView(shadow_tex_.Get(), &ssrv, &shadow_srv_);
 
     const uint8_t white[4] = {255, 255, 255, 255}, flat[4] = {128, 128, 255, 255};
     white_ = renderer.create_texture(white, 1, 1);
@@ -396,6 +425,52 @@ void GameRenderer::append_part(Part& part, GameScene& scene, Renderer& renderer,
     }
 }
 
+void GameRenderer::draw_shadow(ID3D11DeviceContext* c, Renderer& renderer, const std::vector<GameDrawItem>& items,
+                              GameFrameConstants& frame) {
+    if (!shadow_dsv_)
+        return;
+    XMFLOAT4X4 camera_vp = frame.view_proj;
+    frame.view_proj = frame.shadow_vp;
+    upload(c, frame_cb_.Get(), &frame, sizeof(frame));
+    unbind(c);
+    c->ClearDepthStencilView(shadow_dsv_.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+    c->OMSetRenderTargets(0, nullptr, shadow_dsv_.Get());
+    D3D11_VIEWPORT vp{0, 0, 2048, 2048, 0, 1};
+    c->RSSetViewports(1, &vp);
+    c->RSSetState(shadow_rs_.Get());
+    c->OMSetDepthStencilState(ds_write_.Get(), 0);
+    const float factor[4] = {};
+    c->OMSetBlendState(bs_opaque_.Get(), factor, 0xFFFFFFFF);
+    c->IASetInputLayout(layout_.Get());
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(mesh_vs_.Get(), nullptr, 0);
+    ID3D11Buffer* cbs[] = {frame_cb_.Get(), draw_cb_.Get()};
+    c->VSSetConstantBuffers(0, 2, cbs);
+    c->PSSetConstantBuffers(0, 2, cbs);
+    ID3D11ShaderResourceView* joints = renderer.joints();
+    c->VSSetShaderResources(16, 1, &joints);
+    c->PSSetSamplers(0, 1, wrap_.GetAddressOf());
+    c->PSSetShader(shadow_ps_.Get(), nullptr, 0);
+    for (auto& item : items) {
+        if (!item.material || !is_deferred(item.material->family))
+            continue;
+        for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p) {
+            if (item.material->passes[p].blend)
+                continue;
+            upload(c, draw_cb_.Get(), &item.constants[p], sizeof(GameDrawConstants));
+            c->PSSetShaderResources(0, 1, &item.textures[p][0]);
+            const ModelPrimitive& prim = *item.primitive;
+            UINT stride = sizeof(Vertex), offset = 0;
+            ID3D11Buffer* vb = prim.vertices.Get();
+            c->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+            c->IASetIndexBuffer(prim.indices.Get(), prim.index_format, 0);
+            c->DrawIndexed(prim.index_count, 0, 0);
+        }
+    }
+    frame.view_proj = camera_vp;
+    unbind(c);
+}
+
 void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDrawItem>& items, bool deferred) {
     struct Entry {
         const GameDrawItem* item;
@@ -463,9 +538,9 @@ void GameRenderer::render(Renderer& renderer, const GameScene& scene, const std:
     ID3D11SamplerState* samplers[] = {wrap_.Get(), clamp_.Get()};
     ID3D11ShaderResourceView* ibl[] = {scene.ibl_diffuse.Get(), scene.ibl_specular.Get()};
     const float zero[4] = {}, clear[4] = {background[0], background[1], background[2], 0};
-
-    // G-buffer
-    unbind(c);
+    if (frame.flags & GameShadow)
+        draw_shadow(c, renderer, items, frame);
+    upload(c, frame_cb_.Get(), &frame, sizeof(frame));
     for (auto& g : gbuffer_)
         c->ClearRenderTargetView(g.rtv.Get(), zero);
     c->ClearRenderTargetView(hdr_.rtv.Get(), clear);
@@ -502,7 +577,9 @@ void GameRenderer::render(Renderer& renderer, const GameScene& scene, const std:
     c->CSSetShader(lighting_cs_.Get(), nullptr, 0);
     c->CSSetConstantBuffers(0, 1, cbs);
     c->CSSetSamplers(0, 2, samplers);
+    c->CSSetSamplers(2, 1, shadow_samp_.GetAddressOf());
     c->CSSetShaderResources(0, 11, cs_srvs);
+    c->CSSetShaderResources(11, 1, shadow_srv_.GetAddressOf());
     c->CSSetUnorderedAccessViews(0, 4, uavs, nullptr);
     c->Dispatch(UINT((width_ + 7) / 8), UINT((height_ + 7) / 8), 1);
     unbind(c);

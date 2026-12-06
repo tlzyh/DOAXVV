@@ -47,6 +47,7 @@ cbuffer GameFrame : register(b0)
     float4 scatter_out;        // rgb extinction
     float4 scatter_ray;        // xyz, w phase weight
     float4 scatter_mie;        // xyz, w
+    row_major float4x4 shadow_vp; // sun shadow, used when FRAME_SHADOW is set
 };
 
 cbuffer GameDraw : register(b1)
@@ -78,6 +79,7 @@ static const uint FRAME_NORMAL_MAPS = 1;
 static const uint FRAME_TONE_CURVE = 2;
 static const uint FRAME_BLOOM = 4;
 static const uint FRAME_SSS = 8;
+static const uint FRAME_SHADOW = 16;
 
 static const uint DRAW_NORMAL_MAP = 1;
 static const uint DRAW_SPEC_MAP = 2;

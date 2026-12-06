@@ -66,6 +66,14 @@ GBuffer ps_cloth_flat(PSIn p, bool front : SV_IsFrontFace)
     return gbuffer(albedo, f.n, sample_slot(tex1, p, 1));
 }
 
+// Depth-only sun shadow. Opaque cloth has gHDRRate.x = 0, so the test keeps the whole triangle;
+// masked cards discard the same texels the G-buffer does.
+void ps_shadow(PSIn p)
+{
+    float4 texel = sample_slot(tex0, p, 0);
+    clip(scene_alpha(p, texel.a) - hdr_rate.x);
+}
+
 // The 2-slice normal volumes are two 2D textures here (tex2 slice 0, tex5 slice 1); slice z of the
 // volume (centres at 0.25 and 0.75, linear filtering) is their mix.
 float3 sample_volume(PSIn p, float z)

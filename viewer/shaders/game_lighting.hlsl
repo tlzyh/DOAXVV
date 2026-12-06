@@ -1,9 +1,9 @@
 // Deferred lighting ported from cs_b848e33994e7 (阶段总结.md 14):
 // character pixels: three character lights, hemisphere 0, IBL and the material parameter table.
 // stage pixels (stencil & 12 == 8): directional lights 3..5, hemisphere 1, the same IBL, then fog.
-// Left out of both: shadows (factor 1), point and spot lights, SSAO and the
+// Left out of both: the game's cascade atlas, point and spot lights, SSAO and the
 // sweat drop wet light (its direction is in game view space).
-// Stage pixels also get the capture's ray/mie scatter (material flags bit 256).
+// Stage pixels get one shadow map of the sun (env light 0) when FRAME_SHADOW is set.
 // stencil & 15 == 5: skin, written to the three skin buffers for the SSS passes
 // stencil & 12 == 4: other character materials, written to the HDR target
 #include "game_common.hlsli"
@@ -33,6 +33,27 @@ Texture2D<float> depth_tex : register(t5);
 Texture2D<uint2> stencil_tex : register(t6);
 StructuredBuffer<MaterialRow> materials : register(t7);
 ByteAddressBuffer skin_rows : register(t10);  // 112-byte rows, read unaligned like the game
+Texture2D<float> shadow_map : register(t11);
+SamplerComparisonState shadow_sampler : register(s2);
+
+// 3x3 comparison PCF. Outside the map the pixel stays lit, so the island edge does not go black.
+float sun_shadow(float3 pos)
+{
+    if ((frame_flags & FRAME_SHADOW) == 0)
+        return 1;
+    float4 s = mul(float4(pos, 1), shadow_vp);
+    s.xyz /= s.w;
+    float2 uv = float2(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
+    if (any(uv < 0) || any(uv > 1))
+        return 1;
+    float receiver = s.z - 0.002;
+    float2 texel = 1.0 / 2048.0;
+    float sum = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+            sum += shadow_map.SampleCmpLevelZero(shadow_sampler, uv + float2(x, y) * texel, receiver);
+    return sum / 9.0;
+}
 
 RWTexture2D<float4> hdr_out : register(u0);
 RWTexture2D<float4> skin_diffuse_out : register(u1);
@@ -141,6 +162,8 @@ float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g
     [unroll] for (uint i = 0; i < 3; ++i)
     {
         float3 l = env_light_dir[i].xyz, c = env_light_color[i].rgb;
+        if (i == 0)
+            c *= sun_shadow(pos);
         float nol = dot(n, l), snol = saturate(nol);
         if (nol > 0)
         {

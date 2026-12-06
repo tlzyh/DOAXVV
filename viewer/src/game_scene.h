@@ -24,7 +24,7 @@ enum GameDrawFlags : uint32_t {
     GameHighlight = 32,
 };
 
-enum GameFrameFlags : uint32_t { GameUseNormalMaps = 1, GameToneCurve = 2, GameBloom = 4, GameSss = 8 };
+enum GameFrameFlags : uint32_t { GameUseNormalMaps = 1, GameToneCurve = 2, GameBloom = 4, GameSss = 8, GameShadow = 16 };
 
 // 0 final, then the views of ps_tonemap in shaders/game_post.hlsl
 enum GameDebugView : uint32_t {
@@ -53,6 +53,7 @@ struct GameFrameConstants {
     XMFLOAT4 fog_distance{}, fog_density{}, fog_middle{}, fog_far{};
     XMFLOAT4 height_distance{}, height_density{}, height_middle{}, height_far{};
     XMFLOAT4 scatter_sun_dir{}, scatter_sun_color{}, scatter_out{}, scatter_ray{}, scatter_mie{};
+    XMFLOAT4X4 shadow_vp;  // world mode: sun shadow map. Character lighting does not read it.
 };
 
 // Mirrors cbuffer GameDraw in shaders/game_common.hlsli; names follow the game constants.
