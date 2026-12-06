@@ -118,6 +118,26 @@ void draw_photo_frame(float width, float height) {
     }
 }
 
+void ensure_world(AppState& app) {
+    if (app.beach_tried)
+        return;
+    app.beach_tried = true;
+    fs::path dir = app.out_dir / "renderdoc" / "dmm_misaki_jianbang" / "scene";
+    if (!app.beach.load(dir, *app.renderer, app.beach_error))
+        return;
+    app.stage.glb = "models/stage/VNK0/VNK0.glb";
+    app.stage.role = PartRole::Extra;
+    app.stage.model = std::make_shared<GltfModel>();
+    fs::path glb = app.out_dir / fs::path(reinterpret_cast<const char8_t*>(app.stage.glb.c_str()));
+    if (!app.stage.model->load(glb, *app.renderer, app.stage_error)) {
+        if (app.stage_error.empty())
+            app.stage_error = "打不开 " + glb.string();
+        app.stage.model.reset();
+        return;
+    }
+    app.stage_loaded = true;
+}
+
 void draw_skeleton(const AppState& app, const XMMATRIX& view_proj, float width, float height) {
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     auto project = [&](const float p[3], ImVec2& out) {
@@ -143,8 +163,10 @@ void write_report(AppState& app, size_t draw_count, const std::vector<GameDrawIt
     if (!f)
         return;
     std::fprintf(f, "status: %s\nshader: %s\n", app.status.c_str(), app.shader_log.c_str());
-    std::fprintf(f, "render: %s, scene: %s\n", app.render == RenderMode::Game ? "game" : "simple",
-                 app.scene.loaded() ? app.scene.dir.string().c_str() : app.scene_error.c_str());
+    const char* render_name = app.render == RenderMode::World ? "world" : app.render == RenderMode::Game ? "game" : "simple";
+    const GameScene& shown = app.render == RenderMode::World ? app.beach : app.scene;
+    std::fprintf(f, "render: %s, scene: %s\n", render_name,
+                 shown.loaded() ? shown.dir.string().c_str() : app.scene_error.c_str());
     std::fprintf(f, "characters %d, motion files %d\n", int(app.catalog.characters.size()),
                  int(app.catalog.motion_files.size()));
     Character& character = app.character;
@@ -249,8 +271,15 @@ int main(int argc, char** argv) {
             start_costume = argv[++i];
         else if (arg == "--hair" && has_value)
             start_hair = argv[++i];
-        else if (arg == "--render" && has_value)
-            render_mode = std::string(argv[++i]) == "simple" ? RenderMode::Simple : RenderMode::Game;
+        else if (arg == "--render" && has_value) {
+            std::string mode = argv[++i];
+            if (mode == "simple")
+                render_mode = RenderMode::Simple;
+            else if (mode == "world")
+                render_mode = RenderMode::World;
+            else
+                render_mode = RenderMode::Game;
+        }
         else if (arg == "--game-view" && has_value)
             game_view = std::atoi(argv[++i]);
         else if (arg == "--renderdoc")
@@ -332,10 +361,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     app.renderer = &renderer;
+    app.out_dir = out_dir;
     reload_all_shaders(app);
     app.render = render_mode;
     app.game_view.debug_view = std::clamp(game_view, 0, int(GameDebugCount) - 1);
-    if (!app.scene.load(scene_dir, renderer, app.scene_error))
+    if (!app.scene.load(scene_dir, renderer, app.scene_error) && app.render == RenderMode::Game)
         app.render = RenderMode::Simple;
 
     IMGUI_CHECKVERSION();
@@ -472,10 +502,14 @@ int main(int argc, char** argv) {
         // Photo mode is the game's free camera (FUN_1421447c0, DAT_143ce63b4): the character looks at the frame.
         app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z, app.view.photo);
         simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
+        if (app.render == RenderMode::World)
+            ensure_world(app);
         XMMATRIX view = XMMatrixLookAtRH(eye, XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1),
                                          XMVectorSet(0, 1, 0, 0));
+        float near_plane = app.render == RenderMode::World ? 0.05f : std::max(0.005f, cam.distance * 0.01f);
+        float far_plane = app.render == RenderMode::World ? 8000.0f : 200.0f;
         XMMATRIX proj = XMMatrixPerspectiveFovRH(cam.fov, float(width) / float(std::max(height, 1)),
-                                                 std::max(0.005f, cam.distance * 0.01f), 200.0f);
+                                                 near_plane, far_plane);
         XMMATRIX view_proj = XMMatrixMultiply(view, proj);
 
         const ViewSettings& v = app.view;
@@ -505,9 +539,17 @@ int main(int argc, char** argv) {
         items.clear();
         game_items.clear();
         float clear[4] = {v.background[0], v.background[1], v.background[2], 1};
-        if (app.render == RenderMode::Game && app.scene.loaded() && app.game.ready()) {
-            app.game.gather(app.character, app.scene, renderer, view, joints, game_items, highlight,
+        bool world = app.render == RenderMode::World && app.beach.loaded() && app.game.ready();
+        bool game_mode = app.render == RenderMode::Game && app.scene.loaded() && app.game.ready();
+        if (world || game_mode) {
+            GameScene& shown = world ? app.beach : app.scene;
+            app.game.gather(app.character, shown, renderer, view, joints, game_items, highlight,
                             app.wet ? app.wet_amount : -1);
+            if (world && app.stage_loaded) {
+                XMMATRIX place = XMMatrixTranslation(-shown.origin[0], -shown.origin[1], -shown.origin[2]) *
+                                 XMMatrixRotationY(-shown.yaw);
+                app.game.append_part(app.stage, shown, renderer, view, place, joints, game_items);
+            }
             renderer.upload_joints(joints);
             GameFrameConstants game{};
             XMStoreFloat4x4(&game.view_proj, view_proj);
@@ -517,15 +559,17 @@ int main(int argc, char** argv) {
             XMStoreFloat3(&forward, XMVector3Normalize(XMVectorSubtract(
                                         XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1), eye)));
             game.camera_forward = XMFLOAT4(forward.x, forward.y, forward.z, 0);
-            app.scene.fill_frame(game);
-            game.depth_param.x = std::max(0.005f, cam.distance * 0.01f);
-            game.depth_param.y = 200.0f;
+            shown.fill_frame(game);
+            game.depth_param.x = near_plane;
+            game.depth_param.y = far_plane;
             game.depth_param.z = 2 * std::tan(cam.fov * 0.5f);
             const GameView& g = app.game_view;
             game.debug_view = uint32_t(g.debug_view);
             game.flags = (g.normal_maps ? GameUseNormalMaps : 0) | (g.tone_curve ? GameToneCurve : 0) |
                          (g.bloom ? GameBloom : 0) | (g.sss ? GameSss : 0);
-            app.game.render(renderer, app.scene, game_items, game, v.background);
+            app.game.render(renderer, shown, game_items, game, v.background);
+        } else if (app.render == RenderMode::World) {
+            renderer.begin_frame(clear);
         } else {
             app.character.gather(renderer, view, joints, items, v.debug_slot, highlight, app.wet ? app.wet_amount : 0);
             renderer.upload_joints(joints);

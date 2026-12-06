@@ -33,6 +33,39 @@ void upload(ID3D11DeviceContext* context, ID3D11Buffer* buffer, const void* data
     }
 }
 
+XMMATRIX load_m(const XMFLOAT4X4& m) { return XMLoadFloat4x4(&m); }
+
+XMFLOAT4X4 store_m(FXMMATRIX m) {
+    XMFLOAT4X4 out;
+    XMStoreFloat4x4(&out, m);
+    return out;
+}
+
+void pose_bind(Part& part) {
+    if (!part.model || !part.world.empty())
+        return;
+    const auto& nodes = part.model->nodes;
+    part.local.resize(nodes.size());
+    part.world.resize(nodes.size());
+    part.scale.assign(nodes.size(), XMFLOAT3(1, 1, 1));
+    part.hidden.assign(part.model->primitives.size(), 0);
+    std::vector<int> stack;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        part.local[i] = nodes[i].local;
+        if (nodes[i].parent < 0)
+            stack.push_back(int(i));
+    }
+    while (!stack.empty()) {
+        int i = stack.back();
+        stack.pop_back();
+        const ModelNode& n = nodes[size_t(i)];
+        part.world[size_t(i)] = n.parent < 0 ? part.local[size_t(i)]
+                                             : store_m(load_m(part.local[size_t(i)]) * load_m(part.world[n.parent]));
+        for (int c : n.children)
+            stack.push_back(c);
+    }
+}
+
 void viewport(ID3D11DeviceContext* c, int width, int height) {
     D3D11_VIEWPORT vp{0, 0, float(width), float(height), 0, 1};
     c->RSSetViewports(1, &vp);
@@ -290,6 +323,73 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
                     if (next)
                         item.slice1[p] = pass.srgb[s] ? next->srgb.Get() : next->linear.Get();
                 }
+            }
+        }
+        items.push_back(item);
+    }
+}
+
+void GameRenderer::append_part(Part& part, GameScene& scene, Renderer& renderer, const XMMATRIX& view,
+                              const XMMATRIX& place, std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items) {
+    if (!part.model)
+        return;
+    pose_bind(part);
+    GltfModel& model = *part.model;
+    std::vector<int> skin_offset(model.skins.size(), -1);
+    struct Drawn {
+        size_t primitive;
+        uint32_t joint_offset;
+        float depth;
+    };
+    std::vector<Drawn> draws;
+    for (size_t pi = 0; pi < model.primitives.size(); ++pi) {
+        if (pi < part.hidden.size() && part.hidden[pi])
+            continue;
+        const ModelPrimitive& prim = model.primitives[pi];
+        uint32_t offset;
+        if (prim.skin >= 0) {
+            if (skin_offset[size_t(prim.skin)] < 0) {
+                skin_offset[size_t(prim.skin)] = int(joints.size());
+                const ModelSkin& skin = model.skins[size_t(prim.skin)];
+                for (size_t j = 0; j < skin.joints.size(); ++j) {
+                    int node = skin.joints[j];
+                    joints.push_back(store_m(load_m(skin.inverse_bind[j]) * load_m(part.world[size_t(node)]) * place));
+                }
+            }
+            offset = uint32_t(skin_offset[size_t(prim.skin)]);
+        } else {
+            offset = uint32_t(joints.size());
+            joints.push_back(store_m(load_m(part.world[size_t(prim.node)]) * place));
+        }
+        XMVECTOR c = XMVector3Transform(XMVectorSet(prim.center[0], prim.center[1], prim.center[2], 1),
+                                        load_m(joints[offset]));
+        draws.push_back({pi, offset, -XMVectorGetZ(XMVector3Transform(c, view))});
+    }
+    for (auto& d : draws) {
+        const ModelPrimitive& prim = model.primitives[d.primitive];
+        if (prim.material < 0)
+            continue;
+        const ModelMaterial& mat = model.materials[size_t(prim.material)];
+        GameDrawItem item;
+        item.primitive = &prim;
+        item.material = &scene.material(part, prim.material);
+        if (item.material->hidden)
+            continue;
+        item.depth = d.depth;
+        for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p) {
+            const GamePass& pass = item.material->passes[p];
+            GameDrawConstants& c = item.constants[p];
+            c = pass.constants;
+            c.joint_offset = d.joint_offset;
+            for (int s = 0; s < 4; ++s) {
+                const TextureRef* ref = mat.slot(item.material->slot_map[s]);
+                const Texture* tex = ref ? model.texture(ref->image, renderer) : nullptr;
+                c.uv_set[s] = ref ? uint32_t(ref->uv) : 0;
+                if (!tex)
+                    tex = s == 1 ? flat_normal_.get() : white_.get();
+                item.textures[p][s] = pass.srgb[s] ? tex->srgb.Get() : tex->linear.Get();
+                if (s == 2)
+                    item.slice1[p] = item.textures[p][s];
             }
         }
         items.push_back(item);

@@ -600,7 +600,7 @@ void motion_panel(AppState& app) {
 }
 
 void simple_settings(AppState& app);
-void game_settings(AppState& app);
+void game_settings(AppState& app, GameScene& s);
 void game_material(AppState& app, Part& part, int index);
 
 void view_panel(AppState& app) {
@@ -609,15 +609,23 @@ void view_panel(AppState& app) {
     ImGui::Begin("显示");
     ViewSettings& v = app.view;
     int mode = int(app.render);
-    const char* render_modes[] = {"简单光照", "游戏（抓帧光照）"};
+    const char* render_modes[] = {"简单光照", "游戏（抓帧光照）", "全量预览（沙滩）"};
     if (ImGui::Combo("渲染", &mode, render_modes, IM_ARRAYSIZE(render_modes)))
         app.render = RenderMode(mode);
-    if (!app.scene.loaded() && !app.scene_error.empty())
-        ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s", app.scene_error.c_str());
-    if (app.render == RenderMode::Game && app.scene.loaded())
-        game_settings(app);
-    else
+    if (app.render == RenderMode::World) {
+        if (!app.beach_error.empty())
+            ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s", app.beach_error.c_str());
+        if (!app.stage_error.empty())
+            ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s", app.stage_error.c_str());
+        if (app.beach.loaded())
+            game_settings(app, app.beach);
+    } else if (app.render == RenderMode::Game && app.scene.loaded()) {
+        game_settings(app, app.scene);
+    } else {
+        if (!app.scene.loaded() && !app.scene_error.empty())
+            ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s", app.scene_error.c_str());
         simple_settings(app);
+    }
     ImGui::Checkbox("湿身", &app.wet);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("湿布料材质（ps_524852116c9f）在干、湿两张颜色图和两层法线之间混合，\n"
@@ -678,9 +686,24 @@ void simple_settings(AppState& app) {
     ImGui::ColorEdit3("背景", v.background);
 }
 
-void game_settings(AppState& app) {
+void use_captured_camera(AppState& app) {
+    const GameScene& s = app.beach;
+    if (!s.has_camera)
+        return;
+    const float* f = s.camera_forward;
+    float dist = 2.6f;
+    app.camera.distance = dist;
+    app.camera.target[0] = s.camera_eye[0] + f[0] * dist;
+    app.camera.target[1] = s.camera_eye[1] + f[1] * dist;
+    app.camera.target[2] = s.camera_eye[2] + f[2] * dist;
+    app.camera.yaw = std::atan2(-f[0], -f[2]);
+    app.camera.pitch = std::asin(std::clamp(-f[1], -1.0f, 1.0f));
+    if (s.camera_fov > 0.05f)
+        app.camera.fov = s.camera_fov;
+}
+
+void game_settings(AppState& app, GameScene& s) {
     GameView& g = app.game_view;
-    GameScene& s = app.scene;
     const char* views[] = {"最终画面", "G-buffer 底色", "G-buffer 法线", "G-buffer 高光遮罩", "G-buffer 光泽",
                            "材质 id", "HDR（不含 bloom）", "皮肤光照（模糊前）", "皮肤底色", "皮肤高光",
                            "bloom", "模板（皮肤/其他）"};
@@ -694,7 +717,7 @@ void game_settings(AppState& app) {
     ImGui::SameLine();
     ImGui::Checkbox("色调曲线", &g.tone_curve);
     ImGui::Checkbox("骨骼", &app.view.skeleton);
-    ImGui::SeparatorText("灯光（角色空间，指向光源）");
+    ImGui::SeparatorText(&s == &app.beach ? "角色灯 0–2（角色空间，指向光源）" : "灯光（角色空间，指向光源）");
     for (int i = 0; i < 3; ++i) {
         ImGui::PushID(i);
         char label[32];
@@ -717,7 +740,24 @@ void game_settings(AppState& app) {
     }
     ImGui::ColorEdit3("背景", app.view.background);
     ImGui::TextDisabled("%s", s.dir.string().c_str());
-    ImGui::TextDisabled("未移植：阴影、点光/聚光、SSAO、景深、LUT、雾");
+    if (&s == &app.beach) {
+        ImGui::SeparatorText("沙滩灯 3–5（照场景，不照角色）");
+        for (int i = 0; i < 3; ++i) {
+            ImGui::PushID(100 + i);
+            char label[32];
+            std::snprintf(label, sizeof(label), "方向 %d", i + 3);
+            ImGui::DragFloat3(label, s.env_lights[i].dir, 0.01f, -1, 1);
+            std::snprintf(label, sizeof(label), "颜色 %d", i + 3);
+            ImGui::ColorEdit3(label, s.env_lights[i].color, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+            ImGui::PopID();
+        }
+        if (ImGui::Button("抓帧相机"))
+            use_captured_camera(app);
+        ImGui::TextDisabled("舞台 VNK0。角色仍用上面三盏；沙滩用 3–5、半球光 1 和这一帧的雾");
+        ImGui::TextDisabled("未移植：阴影、点光/聚光、大气散射、场景顶点色");
+    } else {
+        ImGui::TextDisabled("未移植：阴影、点光/聚光、SSAO、景深、LUT、雾");
+    }
 }
 
 void game_material(AppState& app, Part& part, int index) {

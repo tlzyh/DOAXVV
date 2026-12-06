@@ -1,6 +1,7 @@
-// Deferred lighting of the character pixels, ported from cs_b848e33994e7 (阶段总结.md 14):
-// the three character lights, hemisphere 0, IBL and the material parameter table.
-// Left out: shadows (factor 1), point and spot lights, SSAO, the environment branch and the
+// Deferred lighting ported from cs_b848e33994e7 (阶段总结.md 14):
+// character pixels: three character lights, hemisphere 0, IBL and the material parameter table.
+// stage pixels (stencil & 12 == 8): directional lights 3..5, hemisphere 1, the same IBL, then fog.
+// Left out of both: shadows (factor 1), point and spot lights, SSAO, atmospheric scatter and the
 // sweat drop wet light (its direction is in game view space).
 // stencil & 15 == 5: skin, written to the three skin buffers for the SSS passes
 // stencil & 12 == 4: other character materials, written to the HDR target
@@ -79,6 +80,68 @@ float4 shade_character(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3,
     float3 diff_total = diffuse * m.base_color.rgb + ibl_diffuse_light(n) * m.ibl_diffuse.rgb;
     float3 spec_total = spec * m.base_color.rgb + ibl_s;
     float3 color = (diff_total + hemisphere(m, n)) * albedo + g2.rgb * spec_total;
+    if (g3.w != 0)
+        color = dot(color, LUMA);
+    return float4(color, m.emissive);
+}
+
+float3 env_hemisphere(MaterialRow m, float3 n)
+{
+    return m.ambient.rgb * (env_hemi_sky.rgb + dot(n, env_hemi_dir.xyz) * env_hemi_ground.rgb);
+}
+
+// Distance fog and height fog from gSceneFogParam. Material flags bit 0 selects fog (the game's
+// `flags & 1`). Without the bit the pixel stays as the direct light.
+float3 apply_fog(float3 color, float3 pos, uint flags)
+{
+    if ((flags & 1) == 0)
+        return color;
+    float dist = length(pos - camera_pos.xyz);
+    float2 t = saturate((dist.xx - fog_distance.xy) * fog_distance.zw);
+    float dens = dot(t, fog_density.xy);
+    float3 fog_col = fog_far.rgb * t.y + fog_middle.rgb;
+    float2 ht = saturate((pos.y.xx - height_distance.xy) * height_distance.zw);
+    float hdens = dot(ht, height_density.xy);
+    float3 hcol = height_far.rgb * ht.y + height_middle.rgb;
+    float trans = (1 - dens) * (1 - hdens);
+    return color * trans + fog_col * dens + hcol * hdens * (1 - dens);
+}
+
+float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v, float3 pos)
+{
+    float3 albedo = g0.rgb * (1 + m.emissive);
+    float metal = m.specular.x, refl = m.specular.y;
+    float3 f0 = saturate(albedo * metal + 0.16 * refl * refl);
+    albedo *= 1 - metal;
+    float ndv = dot(n, -v);
+    float rim_vis = saturate(abs(ndv) * m.velvety_rim.z + m.velvety_rim.w);
+    float gloss = m.specular.w * g2.w;
+    float rough = 1 - gloss;
+    float a = rough * rough, a2 = a * a, k = a * 0.5;
+
+    float3 diffuse = 0, spec = 0;
+    [unroll] for (uint i = 0; i < 3; ++i)
+    {
+        float3 l = env_light_dir[i].xyz, c = env_light_color[i].rgb;
+        float nol = dot(n, l), snol = saturate(nol);
+        if (nol > 0)
+        {
+            diffuse += snol / PI * c;
+            float3 h = normalize(l - v);
+            float loh = saturate(dot(l, h)), noh = saturate(dot(h, n));
+            spec = max(spec + ggx_fvis(loh, k, f0) * (m.specular.z * env_light_color[i].w * snol * ggx_d(noh, a2)) * c, 0);
+        }
+        diffuse += (saturate(nol * m.velvety_rim.x + m.velvety_rim.y) - snol) * c * m.velvety.rgb;
+        diffuse += saturate((1 - nol) * 0.5) * saturate(dot(l, v)) * rim_vis * c * m.rim.rgb;
+    }
+
+    float fr = saturate(gloss + refl);
+    float fc = pow5(1 - saturate(ndv));
+    float3 ibl_s = ibl_specular_light(reflect(v, n), rough) * (f0 + fc * (fr - f0)) * m.ibl_specular.rgb;
+    float3 diff_total = diffuse * m.base_color.rgb + ibl_diffuse_light(n) * m.ibl_diffuse.rgb;
+    float3 spec_total = spec * m.base_color.rgb + ibl_s;
+    float3 color = (diff_total + env_hemisphere(m, n)) * albedo + g2.rgb * spec_total;
+    color = apply_fog(color, pos, m.flags);
     if (g3.w != 0)
         color = dot(color, LUMA);
     return float4(color, m.emissive);
@@ -184,7 +247,8 @@ void cs_main(uint3 id : SV_DispatchThreadID)
     float depth = depth_tex.Load(px);
     float2 ndc = float2((id.x + 0.5) * screen.z * 2 - 1, 1 - (id.y + 0.5) * screen.w * 2);
     float4 world = mul(float4(ndc, depth, 1), inv_view_proj);
-    float3 v = normalize(world.xyz / world.w - camera_pos.xyz);
+    float3 pos = world.xyz / world.w;
+    float3 v = normalize(pos - camera_pos.xyz);
 
     float4 g0 = gb0.Load(px), g1 = gb1.Load(px), g2 = gb2.Load(px), g3 = gb3.Load(px);
     float3 n = normalize(g1.xyz);
@@ -204,5 +268,9 @@ void cs_main(uint3 id : SV_DispatchThreadID)
     else if ((stencil & 12) == 4)
     {
         hdr_out[id.xy] = shade_character(m, g0, n, g2, g3, v);
+    }
+    else if ((stencil & 12) == 8)
+    {
+        hdr_out[id.xy] = shade_environment(m, g0, n, g2, g3, v, pos);
     }
 }

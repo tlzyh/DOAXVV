@@ -214,6 +214,18 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
     }
     Json s = Json::parse(text.c_str());
     yaw = s["character"]["yaw"].as_float();
+    const Json& origin_json = s["character"]["origin"];
+    for (int i = 0; i < 3 && i < int(origin_json.items.size()); ++i)
+        origin[i] = origin_json[size_t(i)].as_float();
+    const Json& cam = s["camera"];
+    if (cam.type == Json::Object) {
+        has_camera = true;
+        for (int i = 0; i < 3; ++i) {
+            camera_eye[i] = cam["eye"][size_t(i)].as_float();
+            camera_forward[i] = cam["forward"][size_t(i)].as_float();
+        }
+        camera_fov = cam["fov_y"].as_float(camera_fov);
+    }
 
     const Json& set = s["light_sets"]["character"];
     for (int i = 0; i < 3; ++i) {
@@ -224,10 +236,42 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
         captured_lights[i].color[2] = c.z, captured_lights[i].color[3] = c.w;
     }
     reset_lights();
+    const Json& env_set = s["light_sets"]["environment"];
+    for (int i = 0; i < 3 && i < int(env_set.items.size()); ++i) {
+        int index = env_set[size_t(i)].as_int(3 + i);
+        if (index < 0 || index >= int(s["lights"].items.size()))
+            continue;
+        const Json& l = s["lights"][size_t(index)];
+        f3(l["dir"], env_lights[i].dir);
+        XMFLOAT4 c = f4(l["color"]);
+        env_lights[i].color[0] = c.x, env_lights[i].color[1] = c.y;
+        env_lights[i].color[2] = c.z, env_lights[i].color[3] = c.w;
+    }
     const Json& hemi = s["hemispheres"][0];
     f3(hemi["dir"], hemi_dir);
     f3(hemi["sky"], hemi_sky);
     f3(hemi["ground"], hemi_ground);
+    if (s["hemispheres"].items.size() > 1) {
+        const Json& h = s["hemispheres"][1];
+        f3(h["dir"], env_hemi_dir);
+        f3(h["sky"], env_hemi_sky);
+        f3(h["ground"], env_hemi_ground);
+    }
+    if (s["fog"].type == Json::Object) {
+        const Json& fog = s["fog"];
+        auto f4a = [](const Json& j, float* o) {
+            for (int k = 0; k < 4 && k < int(j.items.size()); ++k)
+                o[k] = j[size_t(k)].as_float();
+        };
+        f4a(fog["distance"], fog_distance_);
+        f4a(fog["density"], fog_density_);
+        f4a(fog["middle"], fog_middle_);
+        f4a(fog["far"], fog_far_);
+        f4a(fog["height_distance"], height_distance_);
+        f4a(fog["height_density"], height_density_);
+        f4a(fog["height_middle"], height_middle_);
+        f4a(fog["height_far"], height_far_);
+    }
 
     const Json& tone = s["tonemap"];
     exposure = tone["exposure"].as_float(1);
@@ -329,6 +373,11 @@ GamePass GameScene::parse_pass(const Json& p, GameFamily family, uint32_t flags)
     out.cull_back = p["cull"].text == "Back";
     out.event = p["event"].as_int();
     out.stencil = family == GameFamily::Skin ? 5 : is_deferred(family) ? 4 : 0;
+    // Character captures store 53/54/117, which the masks above already treat as skin or cloth.
+    // Stage draws use 8 and 24 (stencil & 12 == 8), the environment branch. Keep those.
+    int captured_stencil = p["stencil_ref"].as_int(-1);
+    if (captured_stencil >= 0 && (captured_stencil & 12) == 8)
+        out.stencil = captured_stencil;
     for (int t = 0; t < 4; ++t)
         out.srgb[t] = p["textures"]["t" + std::to_string(t)].text.find("SRGB") != std::string::npos;
 
@@ -604,4 +653,23 @@ void GameScene::fill_frame(GameFrameConstants& f) const {
     f.bloom_weights[1] = {bloom_weights_[4], bloom_weights_[5], bloom_weights_[6], bloom_weights_[7]};
     f.tone = {exposure, bloom_scale, bloom_step_, 0};
     std::copy(std::begin(tone_curve_), std::end(tone_curve_), f.tone_curve);
+    for (int i = 0; i < 3; ++i) {
+        const GameLight& l = env_lights[i];
+        XMVECTOR d = XMVector3Normalize(XMVectorSet(l.dir[0], l.dir[1], l.dir[2], 0));
+        if (XMVectorGetX(XMVector3LengthSq(XMVectorSet(l.dir[0], l.dir[1], l.dir[2], 0))) < 1e-8f)
+            d = XMVectorSet(0, 1, 0, 0);
+        XMStoreFloat4(&f.env_light_dir[i], d);
+        f.env_light_color[i] = {l.color[0], l.color[1], l.color[2], l.color[3]};
+    }
+    f.env_hemi_dir = {env_hemi_dir[0], env_hemi_dir[1], env_hemi_dir[2], 0};
+    f.env_hemi_sky = {env_hemi_sky[0], env_hemi_sky[1], env_hemi_sky[2], 0};
+    f.env_hemi_ground = {env_hemi_ground[0], env_hemi_ground[1], env_hemi_ground[2], 0};
+    f.fog_distance = {fog_distance_[0], fog_distance_[1], fog_distance_[2], fog_distance_[3]};
+    f.fog_density = {fog_density_[0], fog_density_[1], fog_density_[2], fog_density_[3]};
+    f.fog_middle = {fog_middle_[0], fog_middle_[1], fog_middle_[2], fog_middle_[3]};
+    f.fog_far = {fog_far_[0], fog_far_[1], fog_far_[2], fog_far_[3]};
+    f.height_distance = {height_distance_[0], height_distance_[1], height_distance_[2], height_distance_[3]};
+    f.height_density = {height_density_[0], height_density_[1], height_density_[2], height_density_[3]};
+    f.height_middle = {height_middle_[0], height_middle_[1], height_middle_[2], height_middle_[3]};
+    f.height_far = {height_far_[0], height_far_[1], height_far_[2], height_far_[3]};
 }

@@ -28,6 +28,20 @@ cbuffer GameFrame : register(b0)
     uint debug_view;
     uint frame_flags;         // GameFrameFlags
     uint2 frame_pad;
+    // stage pixels only (stencil & 12 == 8). Character lighting does not read past frame_pad.
+    float4 env_light_dir[3];
+    float4 env_light_color[3];
+    float4 env_hemi_dir;
+    float4 env_hemi_sky;
+    float4 env_hemi_ground;
+    float4 fog_distance;      // xy start, zw scale
+    float4 fog_density;       // xy weights of the two distance terms
+    float4 fog_middle;
+    float4 fog_far;
+    float4 height_distance;
+    float4 height_density;
+    float4 height_middle;
+    float4 height_far;
 };
 
 cbuffer GameDraw : register(b1)

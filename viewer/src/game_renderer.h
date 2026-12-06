@@ -22,6 +22,10 @@ public:
     void gather(Character& character, GameScene& scene, Renderer& renderer, const DirectX::XMMATRIX& view,
                 std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items, const ModelMaterial* highlight,
                 float wet = -1);
+    // Static stage mesh. `place` maps game-world bind pose into character space
+    // (translation by -origin, then rot_y(-yaw)). Appends joints and draws; does not touch the character.
+    void append_part(Part& part, GameScene& scene, Renderer& renderer, const DirectX::XMMATRIX& view,
+                     const DirectX::XMMATRIX& place, std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items);
     void render(Renderer& renderer, const GameScene& scene, const std::vector<GameDrawItem>& items,
                 GameFrameConstants& frame, const float background[3]);
     bool ready() const { return lighting_cs_ != nullptr; }

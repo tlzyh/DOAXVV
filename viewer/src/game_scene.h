@@ -46,6 +46,12 @@ struct GameFrameConstants {
     XMFLOAT4 tone;  // exposure, bloom scale, blur step
     float tone_curve[256];
     uint32_t debug_view = 0, flags = 0, pad[2] = {};
+    // environment branch of the lighting shader (stencil & 12 == 8): lights 3..5 and hemisphere 1.
+    // Character pixels do not read these. Full-preview mode draws the stage with that stencil.
+    XMFLOAT4 env_light_dir[3]{}, env_light_color[3]{};
+    XMFLOAT4 env_hemi_dir{}, env_hemi_sky{}, env_hemi_ground{};
+    XMFLOAT4 fog_distance{}, fog_density{}, fog_middle{}, fog_far{};
+    XMFLOAT4 height_distance{}, height_density{}, height_middle{}, height_far{};
 };
 
 // Mirrors cbuffer GameDraw in shaders/game_common.hlsli; names follow the game constants.
@@ -120,8 +126,14 @@ public:
 
     std::filesystem::path dir;
     float yaw = 0;  // game world = rot_y(yaw) * character + origin
+    float origin[3] = {};
     GameLight lights[3]{}, captured_lights[3]{};
+    GameLight env_lights[3]{};  // directional lights 3..5, character space, for the stage
     float hemi_dir[3]{}, hemi_sky[3]{}, hemi_ground[3]{};
+    float env_hemi_dir[3]{}, env_hemi_sky[3]{}, env_hemi_ground[3]{};
+    float camera_eye[3] = {}, camera_forward[3] = {0, 0, 1};
+    float camera_fov = 0.6f;
+    bool has_camera = false;
     float exposure = 1, bloom_scale = 2, ibl_strength = 1;
     std::vector<PbsType> pbs;
 
@@ -135,6 +147,8 @@ private:
 
     bool loaded_ = false;
     float tone_curve_[256]{};
+    float fog_distance_[4]{}, fog_density_[4]{}, fog_middle_[4]{}, fog_far_[4]{};
+    float height_distance_[4]{}, height_density_[4]{}, height_middle_[4]{}, height_far_[4]{};
     XMFLOAT4 bloom_offset_{}, bloom_scale_{}, sss_rate_{}, sss_blur_[4]{}, sss_kernel_[20]{};
     XMFLOAT4 captured_sss_blur_[4]{};
     std::string captured_skin_rows_;  // skin_materials.bin
