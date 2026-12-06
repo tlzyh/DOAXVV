@@ -102,6 +102,22 @@ void handle_camera(AppState& app, const SDL_Event& e) {
     }
 }
 
+// The four corners at the middle of the photo view. The camera looks at CameraState::target,
+// so that point is the center of the frame (camera slot +0x110).
+void draw_photo_frame(float width, float height) {
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    float cx = width * 0.5f, cy = height * 0.5f;
+    float s = 26.0f, arm = 10.0f;
+    ImU32 col = IM_COL32(255, 255, 255, 220);
+    ImVec2 corner[4] = {ImVec2(cx - s, cy - s), ImVec2(cx + s, cy - s), ImVec2(cx - s, cy + s), ImVec2(cx + s, cy + s)};
+    ImVec2 hx[4] = {ImVec2(arm, 0), ImVec2(-arm, 0), ImVec2(arm, 0), ImVec2(-arm, 0)};
+    ImVec2 hy[4] = {ImVec2(0, arm), ImVec2(0, arm), ImVec2(0, -arm), ImVec2(0, -arm)};
+    for (int i = 0; i < 4; ++i) {
+        draw->AddLine(corner[i], ImVec2(corner[i].x + hx[i].x, corner[i].y + hx[i].y), col, 1.5f);
+        draw->AddLine(corner[i], ImVec2(corner[i].x + hy[i].x, corner[i].y + hy[i].y), col, 1.5f);
+    }
+}
+
 void draw_skeleton(const AppState& app, const XMMATRIX& view_proj, float width, float height) {
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     auto project = [&](const float p[3], ImVec2& out) {
@@ -452,8 +468,9 @@ int main(int argc, char** argv) {
         XMVECTOR eye = camera_eye(cam);
         XMFLOAT3 eye3_look;
         XMStoreFloat3(&eye3_look, eye);
-        // neck and head before physics, so hair is simulated on the turned head
-        app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z);
+        // neck and head before physics, so hair is simulated on the turned head.
+        // Photo mode is the game's free camera (FUN_1421447c0, DAT_143ce63b4): the character looks at the frame.
+        app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z, app.view.photo);
         simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
         XMMATRIX view = XMMatrixLookAtRH(eye, XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1),
                                          XMVectorSet(0, 1, 0, 0));
@@ -523,6 +540,8 @@ int main(int argc, char** argv) {
             draw_ui(app);
         if (app.view.skeleton)
             draw_skeleton(app, view_proj, io.DisplaySize.x, io.DisplaySize.y);
+        if (app.view.photo)
+            draw_photo_frame(io.DisplaySize.x, io.DisplaySize.y);
         ImGui::Render();
         renderer.begin_ui();
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

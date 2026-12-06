@@ -709,8 +709,9 @@ void Character::forward_attached() {
     }
 }
 
-void Character::look_at(float x, float y, float z) {
+void Character::look_at(float x, float y, float z, bool aim) {
     Part* costume = part(PartRole::Costume);
+    bool driving = false;
     if (costume && !costume->world.empty()) {
         int neck = costume->model->find_node("MOT15_Neck");
         int head = costume->model->find_node("MOT01_Head");
@@ -720,41 +721,50 @@ void Character::look_at(float x, float y, float z) {
             XMVECTOR cs, chest_q, ct, hs, head_q, ht;
             XMMatrixDecompose(&cs, &chest_q, &ct, load(cw));
             XMMatrixDecompose(&hs, &head_q, &ht, load(costume->world[size_t(head)]));
-            // FUN_142f031d0: (0, +0xe24, 0) through the head matrix. Weight 1 uses this point, not the one a
-            // unit forward.
-            XMVECTOR sample = XMVectorAdd(ht, XMVectorScale(XMVector3Rotate(XMVectorSet(0, 1, 0, 0), head_q), kHeadLift));
-            XMVECTOR dir = XMVector3Normalize(XMVectorSubtract(XMVectorSet(x, y, z, 0), sample));
-            if (XMVectorGetX(XMVector3LengthSq(dir)) > 0.5f) {
-                XMVECTOR local = XMVector3Rotate(dir, XMQuaternionInverse(chest_q));
-                float lx = XMVectorGetX(local), ly = XMVectorGetY(local), lz = XMVectorGetZ(local);
-                float yaw_r = clampf(std::atan2(lx, lz), -kYawLimit, kYawLimit);
-                float pitch_r = clampf(std::atan2(-ly, std::sqrt(lx * lx + lz * lz)) + kPitchBias, -kPitchLimit,
-                                       kPitchLimit);
-                short target_yaw = short(int(yaw_r * kLookScale));
-                short target_pitch = short(int(pitch_r * kLookScale));
-                // (|desired yaw| * 25) >> 8, from the clamped target, then smoothed on its own
-                int abs_yaw = std::abs(int(target_yaw));
-                short share_target = short((abs_yaw * 25) >> 8);
-                look_pitch_ = advance(look_pitch_, step_pitch(short(target_pitch - look_pitch_)));
-                look_yaw_ = advance(look_yaw_, step_yaw(short(target_yaw - look_yaw_), look_yaw_));
-                look_share_z_ = advance(look_share_z_, step_share_z(short(share_target - look_share_z_)));
-                look_share_x_ = advance(look_share_x_, step_share_x(short(share_target - look_share_x_)));
+            short target_yaw = 0, target_pitch = 0, share_target = 0;
+            if (aim) {
+                // FUN_142f031d0: (0, +0xe24, 0) through the head matrix. Weight 1 uses this point, not the one a
+                // unit forward.
+                XMVECTOR sample =
+                    XMVectorAdd(ht, XMVectorScale(XMVector3Rotate(XMVectorSet(0, 1, 0, 0), head_q), kHeadLift));
+                XMVECTOR dir = XMVector3Normalize(XMVectorSubtract(XMVectorSet(x, y, z, 0), sample));
+                if (XMVectorGetX(XMVector3LengthSq(dir)) > 0.5f) {
+                    XMVECTOR local = XMVector3Rotate(dir, XMQuaternionInverse(chest_q));
+                    float lx = XMVectorGetX(local), ly = XMVectorGetY(local), lz = XMVectorGetZ(local);
+                    float yaw_r = clampf(std::atan2(lx, lz), -kYawLimit, kYawLimit);
+                    float pitch_r = clampf(std::atan2(-ly, std::sqrt(lx * lx + lz * lz)) + kPitchBias, -kPitchLimit,
+                                           kPitchLimit);
+                    target_yaw = short(int(yaw_r * kLookScale));
+                    target_pitch = short(int(pitch_r * kLookScale));
+                    // (|desired yaw| * 25) >> 8, from the clamped target, then smoothed on its own
+                    share_target = short((std::abs(int(target_yaw)) * 25) >> 8);
+                    driving = true;
+                }
+            }
+            look_pitch_ = advance(look_pitch_, step_pitch(short(target_pitch - look_pitch_)));
+            look_yaw_ = advance(look_yaw_, step_yaw(short(target_yaw - look_yaw_), look_yaw_));
+            look_share_z_ = advance(look_share_z_, step_share_z(short(share_target - look_share_z_)));
+            look_share_x_ = advance(look_share_x_, step_share_x(short(share_target - look_share_x_)));
+            // settled and not aiming: the pose owns the neck and head again
+            if (driving || look_yaw_ || look_pitch_ || look_share_z_ || look_share_x_) {
                 float yaw = look_yaw_ / kLookScale;
                 float pitch = look_pitch_ / kLookScale;
                 // identity, then Y, X, Z, X — each one left-multiplies, so the product is Rx Rz Rx Ry
                 XMMATRIX look = rot_x(look_share_x_ / kLookScale) * rot_z(look_share_z_ / kLookScale) * rot_x(pitch) *
                                 rot_y(yaw);
-                XMVECTOR aim = XMQuaternionMultiply(XMQuaternionRotationMatrix(look), chest_q);
-                XMVECTOR neck_q = XMQuaternionSlerp(chest_q, aim, 0.5f);
+                XMVECTOR aim_q = XMQuaternionMultiply(XMQuaternionRotationMatrix(look), chest_q);
+                XMVECTOR neck_q = XMQuaternionSlerp(chest_q, aim_q, 0.5f);
                 set_rotation(costume->local[size_t(neck)], XMQuaternionMultiply(neck_q, XMQuaternionInverse(chest_q)));
-                set_rotation(costume->local[size_t(head)], XMQuaternionMultiply(aim, XMQuaternionInverse(neck_q)));
+                set_rotation(costume->local[size_t(head)], XMQuaternionMultiply(aim_q, XMQuaternionInverse(neck_q)));
+                bool scaled = use_body_scale && !body_scale_.empty();
+                forward(*costume, {}, nullptr, scaled);
+                assist_bones(*costume);
+                forward_attached();
             }
-            bool scaled = use_body_scale && !body_scale_.empty();
-            forward(*costume, {}, nullptr, scaled);
-            assist_bones(*costume);
-            forward_attached();
         }
     }
+    if (!driving)
+        return;
     Part* face = part(PartRole::Face);
     if (!face || face->world.empty())
         return;

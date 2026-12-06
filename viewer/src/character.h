@@ -114,9 +114,9 @@ public:
     void set_eye_limits(std::vector<float> limits) { eye_limits_ = std::move(limits); }
     // the four shorts FUN_142423500 keeps at +0xe32 / +0xe30 / +0xe2e / +0xe2c; a new character starts at 0
     void reset_look() { look_yaw_ = look_pitch_ = look_share_z_ = look_share_x_ = 0; }
-    // FUN_142614520 / FUN_142616990: both eyes turn toward a world point (the camera, when the
-    // game's face flag +0x431 is set). Called after the pose, on the face part's world matrices.
-    void look_at(float x, float y, float z);
+    // Head, neck and eyes toward a world point. aim is the photo mode (camera slot, face +0x431):
+    // off steps the four stored angles back to 0 and leaves the eyes on the pose.
+    void look_at(float x, float y, float z, bool aim);
     // static hand shapes: clip ids of the hand shape file hand_shape_hash (banks OPT_Hand_Left_Root /
     // _Right_Root), whose banks are used only then; -1 = the other hand banks follow clip_id
     int hand_shapes[2] = {-1, -1};

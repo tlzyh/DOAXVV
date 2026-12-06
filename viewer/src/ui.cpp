@@ -626,6 +626,9 @@ void view_panel(AppState& app) {
     ImGui::BeginDisabled(!app.wet);
     ImGui::SliderFloat("湿度", &app.wet_amount, 0, 1);
     ImGui::EndDisabled();
+    ImGui::Checkbox("摄影模式", &v.photo);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("人物看向画面中心的四角方框。\n左键绕方框旋转，右键移动方框，滚轮缩放。");
     ImGui::Checkbox("垂直同步", &v.vsync);
     ImGui::SameLine();
     if (ImGui::Button("重置视角 (F)"))

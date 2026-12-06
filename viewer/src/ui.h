@@ -26,6 +26,8 @@ struct ViewSettings {
     int debug_slot = 0;
     int debug_channel = 0;
     bool vsync = true;
+    // 摄影模式: FUN_1421447c0 with DAT_143ce63b4. The character looks at the frame center.
+    bool photo = false;
 };
 
 enum class RenderMode { Simple, Game };
