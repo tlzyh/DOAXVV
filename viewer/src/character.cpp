@@ -529,6 +529,115 @@ void Character::forward(Part& part, const std::vector<int>& root_override, const
     }
 }
 
+namespace {
+
+// FUN_142616990: how far (yaw, pitch) may go before it leaves the ChrEyeMoveParameters polygon.
+// yaw/pitch are the local-space angles; side mirrors the right eye's limit (the function's last argument).
+float eye_limit(const std::vector<float>& p, float yaw, float pitch, bool side) {
+    if (p.size() < 16)
+        return 1;
+    auto at = [&](int byte_off, float& x, float& y) {
+        int i = byte_off / 4;
+        x = p[size_t(i)];
+        y = p[size_t(i + 1)];
+    };
+    auto pair = [&](int index, float& x, float& y) {
+        x = p[size_t(index * 2)];
+        y = p[size_t(index * 2 + 1)];
+    };
+    float scale = 1;
+    int r8 = 0, r9 = 2;
+    for (int iter = 0; iter < 2; ++iter) {
+        const int a_off[4] = {iter * 0x20 + 0x00, iter * 0x20 + 0x08, iter * 0x20 + 0x10,
+                              iter * 0x20 + 0x18};
+        const int skip[4] = {7, 6, 5, 4};
+        const int alt[4] = {r9 - 1, r9, r9 + 1, r9 + 2};
+        for (int e = 0; e < 4; ++e) {
+            int b = r8 == skip[e] ? 0 : alt[e];
+            if (b < 0 || size_t(b * 2 + 1) >= p.size() || size_t(a_off[e] / 4 + 1) >= p.size())
+                continue;
+            float ax, ay, bx, by;
+            at(a_off[e], ax, ay);
+            pair(b, bx, by);
+            float dx = ax - bx, dy = ay - by;
+            if (side) {
+                dy = -dy;
+                ay = -ay;
+            }
+            float denom = dx * yaw - dy * pitch;
+            if (denom == 0)
+                continue;
+            float t = (ay * dx - ax * dy) / denom;
+            if (t > 0 && t < 1)
+                scale = std::min(scale, t);
+        }
+        r8 += 4;
+        r9 += 4;
+    }
+    return scale;
+}
+
+// local direction of the world vector in a row-vector bone matrix (rows are the axes)
+void eye_local(const XMFLOAT4X4& m, XMVECTOR world_dir, float& x, float& y, float& z) {
+    x = XMVectorGetX(XMVector3Dot(world_dir, XMVectorSet(m._11, m._12, m._13, 0)));
+    y = XMVectorGetX(XMVector3Dot(world_dir, XMVectorSet(m._21, m._22, m._23, 0)));
+    z = XMVectorGetX(XMVector3Dot(world_dir, XMVectorSet(m._31, m._32, m._33, 0)));
+}
+
+// Ry then Rx, the two matrices FUN_142616990 builds from sincos, applied as R * bone
+// (140057660: translation stays, the rotation is in the bone's own axes).
+XMFLOAT4X4 aim_eye(const XMFLOAT4X4& bone, float yaw, float pitch) {
+    float cy = std::cos(yaw), sy = std::sin(yaw);
+    float cx = std::cos(pitch), sx = std::sin(pitch);
+    XMFLOAT4X4 ry(cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1);
+    XMFLOAT4X4 rx(1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1);
+    return store(load(rx) * (load(ry) * load(bone)));
+}
+
+}  // namespace
+
+void Character::look_at(float x, float y, float z) {
+    Part* face = part(PartRole::Face);
+    if (!face || face->world.empty())
+        return;
+    int right = face->model->find_node("OPT_Face_r_eye");
+    int left = face->model->find_node("OPT_Face_l_eye");
+    if (right < 0 || left < 0)
+        return;
+    auto toward = [&](int node, XMVECTOR& world_dir, float& lx, float& ly, float& lz) {
+        const XMFLOAT4X4& m = face->world[size_t(node)];
+        world_dir = XMVector3Normalize(XMVectorSet(x - m._41, y - m._42, z - m._43, 0));
+        eye_local(m, world_dir, lx, ly, lz);
+    };
+    XMVECTOR unused;
+    float rx, ry, rz, lx, ly, lz;
+    toward(right, unused, rx, ry, rz);
+    toward(left, unused, lx, ly, lz);
+    // both eyes are behind the target and would look opposite ways: both take the nearer one
+    if (rz < 0 && lz < 0 && rx * lx < 0) {
+        if (std::fabs(rx) <= std::fabs(lx))
+            rx = lx, ry = ly, rz = lz;
+        else
+            lx = rx, ly = ry, lz = rz;
+    }
+    auto turn = [&](int node, float lx, float ly, float lz, bool side) {
+        float len = std::sqrt(lx * lx + ly * ly + lz * lz);
+        // The iris faces the bone's +Z. FUN_142616990's Ry (row2 = (sin, 0, cos)) carries +Z
+        // onto the target when the angle is atan2(x, z). atan2(z, x) is π/2 for a forward
+        // look, and the limit polygon then pins every forward look to the same ~27° glance.
+        float yaw = std::atan2(lx, lz);
+        float pitch = std::atan2(-ly, len);
+        float scale = eye_limit(eye_limits_, yaw, pitch, side);
+        if (scale > 0 && scale < 1) {
+            yaw *= scale;
+            pitch *= scale;
+        }
+        face->world[size_t(node)] = aim_eye(face->world[size_t(node)], yaw, pitch);
+    };
+    turn(right, rx, ry, rz, true);
+    turn(left, lx, ly, lz, false);
+}
+
 void Character::pose(int clip_id, float frame, bool animate, int face_id, float face_frame) {
     Part* costume = part(PartRole::Costume);
     for (auto& p : parts_) {

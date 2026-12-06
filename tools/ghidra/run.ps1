@@ -24,11 +24,11 @@ $ghidra = if ($env:GHIDRA_HOME) { $env:GHIDRA_HOME } else { Get-RepoPath 'progra
 $out = Get-RepoPath 'paths' 'out'
 $proj = Join-Path $out 'ghidra'
 if (-not $env:GHIDRA_HEADLESS_MAXMEM) { $env:GHIDRA_HEADLESS_MAXMEM = '16G' }
-$resolved = foreach ($a in $ScriptArgs) {
+$resolved = @(foreach ($a in $ScriptArgs) {
     if ($a -match '^out\\(.*)$') { Join-Path $out $Matches[1] }
     elseif ($a -match '^tools\\') { Join-Path $repo $a }
     else { $a }
-}
+})
 'n' | & "$ghidra\support\analyzeHeadless.bat" $proj doaxvv -process DOAX_VV.exe -noanalysis -readOnly `
     -scriptPath $PSScriptRoot -postScript $Script @resolved *> (Join-Path $proj 'run.log')
 Select-String (Join-Path $proj 'run.log') -Pattern "$Script>|ERROR|Exception" | ForEach-Object { $_.Line }

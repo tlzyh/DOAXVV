@@ -17,7 +17,8 @@ come from the character's ChrMisc file (chrall type 8): row[0] = SkinSss[0],
 row[1] = Skin[4], row[4..7] = Skin[0..3], blur width = SkinSss[1].
 
 out\\models\\bodybase\\<code>.png
-out\\catalog\\bodybase.csv    row, code, layout, png, skin (5 floats), skin_sss (2 floats)
+out\\catalog\\bodybase.csv    row, code, layout, png, skin (5 floats), skin_sss (2 floats),
+                          eye (ChrEyeMoveParameters, the look limit FUN_142616990 reads)
 """
 import collections
 import csv
@@ -89,11 +90,13 @@ def main():
         misc = next((index[h] for h in keys if h in index and index[h]["magic"] == "ChrMisc"), None)
         params = chr_misc(read_inflated(misc)) if misc else {}
         skin, sss = params.get("SkinParameters", ()), params.get("SkinSssParameters", ())
-        rows.append([row, code, layouts[row], layout.rel(png), floats(skin[:5]), floats(sss[:2])])
-        print(row, code, layouts[row], rgba.shape[1], rgba.shape[0], floats(skin[:5]), floats(sss[:2]))
+        eye = params.get("ChrEyeMoveParameters", ())
+        rows.append([row, code, layouts[row], layout.rel(png), floats(skin[:5]), floats(sss[:2]),
+                     floats(eye)])
+        print(row, code, layouts[row], rgba.shape[1], rgba.shape[0], "eye", len(eye))
     with open(os.path.join(layout.CATALOG, "bodybase.csv"), "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(["row", "code", "layout", "png", "skin", "skin_sss"])
+        w.writerow(["row", "code", "layout", "png", "skin", "skin_sss", "eye"])
         w.writerows(rows)
     print("wrote bodybase.csv", len(rows))
 

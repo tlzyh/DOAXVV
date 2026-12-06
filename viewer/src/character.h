@@ -110,6 +110,11 @@ public:
     // face_id >= 0: expression clip id for the face banks (the script's df), played at face_frame
     // (frames since that expression started); faces lacking it follow clip_id at frame
     void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
+    // ChrEyeMoveParameters (bodybase.csv "eye"). Empty: the look limit is skipped.
+    void set_eye_limits(std::vector<float> limits) { eye_limits_ = std::move(limits); }
+    // FUN_142614520 / FUN_142616990: both eyes turn toward a world point (the camera, when the
+    // game's face flag +0x431 is set). Called after the pose, on the face part's world matrices.
+    void look_at(float x, float y, float z);
     // static hand shapes: clip ids of the hand shape file hand_shape_hash (banks OPT_Hand_Left_Root /
     // _Right_Root), whose banks are used only then; -1 = the other hand banks follow clip_id
     int hand_shapes[2] = {-1, -1};
@@ -150,4 +155,5 @@ private:
     Bust bust_;
     int bust_char_ = 0;
     bool physics_stale_ = true;  // parts changed since the last build
+    std::vector<float> eye_limits_;
 };
