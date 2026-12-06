@@ -447,8 +447,10 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
         add_animations(gltf, tmc, animations)
     os.makedirs(os.path.dirname(glb_path), exist_ok=True)
     gltf.finish(glb_path)
-    from acscls import write_sidecar
-    write_sidecar(tmc, glb_path)
+    import acscls
+    import cpf
+    acscls.write_sidecar(tmc, glb_path)
+    cpf.write_sidecar(tmc, glb_path)
     return {"meshes": len(doc["meshes"]), "textures": len(doc["textures"]), "nodes": len(tmc.nodes)}
 
 

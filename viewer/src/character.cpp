@@ -90,7 +90,187 @@ bool physics_bone(const std::string& name) {
     return name.rfind("OPT_ywrk_", 0) == 0 && !ends_with(name, "00");
 }
 
+// key of a cpf parameter: FNV-1 of its name (exe FUN_14266ad20, names in table 0x143aaaaf0)
+constexpr uint32_t key_hash(const char* name) {
+    uint32_t h = 0x811c9dc5;
+    for (; *name; ++name)
+        h = (h * 0x1000193) ^ uint32_t(int(*name));
+    return h;
+}
+
+// <glb>.cpf (tools\cpf.py): nodecp has one customp per node; customp entries are (u32 type, value)
+// (1 int, 2 float, 3 inline string), found through +0x28, a table of (key hash, entry index)
+struct Cpf {
+    const std::vector<uint8_t>& data;
+    uint32_t u32(size_t o) const {
+        uint32_t v = 0;
+        if (o + 4 <= data.size())
+            std::memcpy(&v, data.data() + o, 4);
+        return v;
+    }
+    // entry of customp cp with that key and type, or 0
+    size_t find(size_t cp, uint32_t key, uint32_t type) const {
+        uint32_t n = u32(cp + 0x14), entries = u32(cp + 0x20), keys = u32(cp + 0x28);
+        for (uint32_t k = 0; k < n; ++k)
+            if (u32(cp + keys + 8 * k) == key) {
+                size_t e = cp + u32(cp + entries + 4 * u32(cp + keys + 8 * k + 4));
+                return u32(e) == type ? e : 0;
+            }
+        return 0;
+    }
+    std::string text(size_t e) const {
+        std::string s;
+        for (size_t o = e + 4; o < data.size() && data[o]; ++o)
+            s += char(data[o]);
+        return s;
+    }
+};
+
+// the game's FUN_141f47df0 / 141f48440: assist bones whose base and sub are both motion bones (index < 21)
+// in node order, then the others (driven by assist bones) in reverse node order
+void read_assist(Part& part) {
+    part.assist.clear();
+    if (part.cpf.size() < 0x40)
+        return;
+    const GltfModel& model = *part.model;
+    Cpf c{part.cpf};
+    size_t nodecp = c.u32(c.u32(0x20));
+    uint32_t count = c.u32(nodecp + 0x14), table = c.u32(nodecp + 0x20);
+    // node index, or the named node when the name is set and found
+    auto node_of = [&](size_t cp, uint32_t key, uint32_t name_key) {
+        int node = -1;
+        if (size_t e = c.find(cp, key, 1))
+            node = int(c.u32(e + 4));
+        if (size_t e = c.find(cp, name_key, 3)) {
+            std::string name = c.text(e);
+            int named = name.empty() ? -1 : model.find_node(name);
+            if (named >= 0)
+                node = named;
+        }
+        return node;
+    };
+    std::vector<AssistBone> front, back;
+    for (uint32_t i = 0; i < count && i < model.nodes.size(); ++i) {
+        uint32_t rel = c.u32(nodecp + table + 4 * i);
+        if (!rel)
+            continue;
+        size_t cp = nodecp + rel;
+        AssistBone a;
+        a.node = int(i);
+        a.base = node_of(cp, key_hash("ASSIST_BONE_BASE_NODE"), key_hash("ASSIST_BONE_BASE_NODE_NAME"));
+        a.sub = node_of(cp, key_hash("ASSIST_BONE_SUB_NODE"), key_hash("ASSIST_BONE_SUB_NODE_NAME"));
+        size_t percent = c.find(cp, key_hash("ASSIST_BONE_PERCENT"), 2);
+        size_t type = c.find(cp, key_hash("ASSIST_BONE_TYPE"), 1);
+        if (a.base < 0 || a.sub < 0 || !percent || !type || a.base >= int(model.nodes.size()) ||
+            a.sub >= int(model.nodes.size()))
+            continue;
+        std::memcpy(&a.percent, part.cpf.data() + percent + 4, 4);
+        a.type = int(c.u32(type + 4));
+        size_t trans_percent = c.find(cp, key_hash("ASSIST_BONE_TRANS_PERCENT"), 2);
+        size_t trans_use = c.find(cp, key_hash("ASSIST_BONE_TRANS_USE"), 1);
+        if (trans_percent && trans_use) {
+            std::memcpy(&a.trans_percent, part.cpf.data() + trans_percent + 4, 4);
+            a.trans_use = int(c.u32(trans_use + 4) & 0xffff);
+        }
+        (a.base < 0x15 && a.sub < 0x15 ? front : back).push_back(a);
+    }
+    part.assist = std::move(front);
+    part.assist.insert(part.assist.end(), back.rbegin(), back.rend());
+
+    const char* twist[2][2] = {{"OPT_AS_L_ArmTwist_A", "OPT_AS_L_ArmTwist_B"},
+                               {"OPT_AS_R_ArmTwist_A", "OPT_AS_R_ArmTwist_B"}};
+    for (int side = 0; side < 2; ++side)
+        for (int k = 0; k < 2; ++k) {
+            int node = model.find_node(twist[side][k]);
+            part.arm_twist[side][k] = node;
+            part.twist_scale[side][k] = 0;
+            uint32_t rel = node >= 0 && uint32_t(node) < count ? c.u32(nodecp + table + 4 * node) : 0;
+            if (size_t e = rel ? c.find(nodecp + rel, key_hash("ASSIST_BONE_TWSIT_SCL"), 2) : 0)
+                std::memcpy(&part.twist_scale[side][k], part.cpf.data() + e + 4, 4);
+        }
+}
+
+XMVECTOR row_lengths(const XMFLOAT4X4& m) {
+    return XMVectorSet(std::sqrt(m._11 * m._11 + m._12 * m._12 + m._13 * m._13),
+                       std::sqrt(m._21 * m._21 + m._22 * m._22 + m._23 * m._23),
+                       std::sqrt(m._31 * m._31 + m._32 * m._32 + m._33 * m._33), 1);
+}
+
+// rotation of a world matrix without its scale
+XMVECTOR unscaled_rotation(const XMFLOAT4X4& m) {
+    XMVECTOR s = row_lengths(m);
+    XMMATRIX r = XMMatrixScalingFromVector(XMVectorReciprocal(s)) * load(m);
+    return XMQuaternionNormalize(XMQuaternionRotationMatrix(r));
+}
+
+// rotation taking unit vector from onto unit vector to (exe FUN_1400cef90)
+XMVECTOR arc(FXMVECTOR from, FXMVECTOR to) {
+    float d = XMVectorGetX(XMVector3Dot(from, to));
+    if (d < -0.99999f) {
+        XMVECTOR axis = XMVector3Cross(from, XMVectorSet(1, 0, 0, 0));
+        if (XMVectorGetX(XMVector3LengthSq(axis)) < 1e-6f)
+            axis = XMVector3Cross(from, XMVectorSet(0, 1, 0, 0));
+        return XMQuaternionRotationAxis(XMVector3Normalize(axis), XM_PI);
+    }
+    XMVECTOR c = XMVector3Cross(from, to);
+    return XMQuaternionNormalize(XMVectorSetW(c, 1 + d));
+}
+
+// x of the game's euler decomposition (exe FUN_141f5ca50)
+float euler_x(const XMFLOAT4X4& m) {
+    if (std::fabs(m._13) >= 0.9999f)
+        return std::atan2(-m._32, m._22);
+    return std::atan2(m._23, m._33);
+}
+
 }  // namespace
+
+// The game's FUN_141f4ec80, after the hierarchy and before the physics: each assist bone's world rotation is
+// slerp(base, sub', percent) of the unscaled base and sub rotations, where sub' is sub turned so that its
+// axis <type> lies on base's (type 3: sub itself), so 0 / 1 / 2 pass on only the twist about that axis.
+// The bone keeps its own scale and its translation from the hierarchy. Bones below it are not updated.
+void Character::assist_bones(Part& part) {
+    for (const AssistBone& a : part.assist) {
+        XMFLOAT4X4& w = part.world[a.node];
+        XMVECTOR scale = row_lengths(w);
+        XMVECTOR qa = unscaled_rotation(part.world[a.base]), qb = unscaled_rotation(part.world[a.sub]);
+        XMVECTOR q;
+        if (a.type == 3) {
+            q = XMQuaternionSlerp(qa, qb, a.percent);
+        } else {
+            int axis = std::clamp(a.type, 0, 2);
+            XMVECTOR e = XMVectorSet(axis == 0, axis == 1, axis == 2, 0);
+            XMVECTOR to = XMVector3Normalize(XMVector3Rotate(e, qa));
+            XMVECTOR from = XMVector3Normalize(XMVector3Rotate(e, qb));
+            q = XMQuaternionSlerp(qa, XMQuaternionMultiply(qb, arc(from, to)), a.percent);
+        }
+        XMVECTOR t = XMVectorSet(w._41, w._42, w._43, 1);
+        if (a.trans_use) {
+            const XMFLOAT4X4 &b = part.world[a.base], &s = part.world[a.sub];
+            t = XMVectorLerp(XMVectorSet(b._41, b._42, b._43, 1), XMVectorSet(s._41, s._42, s._43, 1),
+                             a.trans_percent);
+        }
+        w = store(XMMatrixScalingFromVector(scale) * XMMatrixRotationQuaternion(XMQuaternionNormalize(q)) *
+                  XMMatrixTranslationFromVector(t));
+    }
+    // arm twist bones grow across (y, z) by |twist of the upper arm relative to ArmTwist_A| * TWSIT_SCL
+    const int arm[2] = {8, 14};  // MOT08_LeftArm, MOT14_RightArm
+    for (int side = 0; side < 2; ++side) {
+        int a = part.arm_twist[side][0];
+        if (a < 0 || arm[side] >= int(part.world.size()) ||
+            (part.twist_scale[side][0] == 0 && part.twist_scale[side][1] == 0))
+            continue;
+        XMFLOAT4X4 rel = store(load(part.world[arm[side]]) * XMMatrixInverse(nullptr, load(part.world[a])));
+        float x = std::fabs(euler_x(rel));
+        for (int k = 0; k < 2; ++k) {
+            int node = part.arm_twist[side][k];
+            if (node < 0)
+                continue;
+            float s = 1 + x * part.twist_scale[side][k];
+            part.world[node] = store(XMMatrixScaling(1, s, s) * load(part.world[node]));
+        }
+    }
+}
 
 void show_variant(Part& part, int index) {
     part.variant = index;
@@ -196,6 +376,8 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
     sidecar(".acscls", part.acscls);
     sidecar(".ywrkcls", part.ywrkcls);
     sidecar(".ywrkprm", part.ywrkprm);
+    sidecar(".cpf", part.cpf);
+    read_assist(part);
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;
@@ -376,6 +558,7 @@ void Character::pose(int clip_id, float frame, bool animate, int face_id, float 
             }
         }
         forward(*costume, {}, nullptr, scaled);
+        assist_bones(*costume);
     }
     for (auto& p : parts_) {
         if (&p == costume)
@@ -407,6 +590,7 @@ void Character::pose(int clip_id, float frame, bool animate, int face_id, float 
                                p.world);
                 }
         forward(p, override_of, costume, false);
+        assist_bones(p);
     }
 }
 

@@ -17,6 +17,15 @@
 
 enum class PartRole { Costume, Hair, Face, Extra };
 
+// OPT_AS_* bone whose world rotation the game blends from two other bones after the pose (cpf ASSIST_BONE_*)
+struct AssistBone {
+    int node = 0, base = 0, sub = 0;
+    int type = 0;        // 0 / 1 / 2: twist about that axis, 3: whole rotation
+    float percent = 0;   // 0 = base's rotation, 1 = sub's
+    int trans_use = 0;   // != 0: translation = lerp(base, sub, trans_percent)
+    float trans_percent = 0;
+};
+
 struct Part {
     PartRole role = PartRole::Extra;
     std::string glb;  // relative to the out folder
@@ -32,6 +41,11 @@ struct Part {
     std::vector<uint8_t> acscls;  // raw ACSCLS block of the TMC (<glb>.acscls), empty without
     std::vector<uint8_t> ywrkcls;  // raw YWRKCLS block (<glb>.ywrkcls)
     std::vector<uint8_t> ywrkprm;  // the costume's jiggle parameter tdpack (<glb>.ywrkprm)
+    std::vector<uint8_t> cpf;      // raw cpf block (<glb>.cpf): per-node custom parameters
+    std::vector<AssistBone> assist;  // from cpf, in the game's order
+    // OPT_AS_{L,R}_ArmTwist_{A,B} (-1 = none) and their ASSIST_BONE_TWSIT_SCL: scaled across by the arm's twist
+    int arm_twist[2][2] = {{-1, -1}, {-1, -1}};
+    float twist_scale[2][2] = {};
 };
 
 void show_variant(Part& part, int index);
@@ -122,6 +136,7 @@ private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
                     const std::vector<XMFLOAT4X4>& rest_world);
     void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool body_scale);
+    static void assist_bones(Part& part);
     void apply_body_base(Part& part) const;
 
     std::vector<Part> parts_;
