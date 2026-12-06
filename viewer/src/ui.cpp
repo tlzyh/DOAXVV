@@ -753,8 +753,8 @@ void game_settings(AppState& app, GameScene& s) {
         }
         if (ImGui::Button("抓帧相机"))
             use_captured_camera(app);
-        ImGui::TextDisabled("舞台 VNK0。角色仍用上面三盏；沙滩用 3–5、半球光 1 和这一帧的雾");
-        ImGui::TextDisabled("未移植：阴影、点光/聚光、大气散射、场景顶点色");
+        ImGui::TextDisabled("舞台 VNK0。角色仍用上面三盏；沙滩用 3–5、半球光 1、雾和大气散射");
+        ImGui::TextDisabled("未移植：阴影、点光/聚光");
     } else {
         ImGui::TextDisabled("未移植：阴影、点光/聚光、SSAO、景深、LUT、雾");
     }

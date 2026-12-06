@@ -42,6 +42,11 @@ cbuffer GameFrame : register(b0)
     float4 height_density;
     float4 height_middle;
     float4 height_far;
+    float4 scatter_sun_dir;    // character space, towards the sun
+    float4 scatter_sun_color;
+    float4 scatter_out;        // rgb extinction
+    float4 scatter_ray;        // xyz, w phase weight
+    float4 scatter_mie;        // xyz, w
 };
 
 cbuffer GameDraw : register(b1)
@@ -149,6 +154,7 @@ struct VSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
+    float3 color : COLOR0;
     uint4 j0 : BLENDINDICES0;
     uint4 j1 : BLENDINDICES1;
     uint4 j2 : BLENDINDICES2;
@@ -166,6 +172,7 @@ struct PSIn
     float2 uv0 : TEXCOORD0;
     float2 uv1 : TEXCOORD1;
     float2 uv2 : TEXCOORD2;
+    float3 color : COLOR0;
 };
 
 float4x4 joint_matrix(uint index)
@@ -192,6 +199,7 @@ PSIn vs_main(VSIn v)
     o.uv0 = v.uv0;
     o.uv1 = v.uv1;
     o.uv2 = v.uv2;
+    o.color = v.color;
     return o;
 }
 

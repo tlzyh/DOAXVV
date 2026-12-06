@@ -198,6 +198,7 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
                 std::memset(&v, 0, sizeof(v));
                 v.tangent[0] = 1;
                 v.tangent[3] = 1;
+                v.color[0] = v.color[1] = v.color[2] = 1;
                 v.weights[0] = 1;
             }
             int joint_sets = 0;
@@ -217,6 +218,10 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
                                 cgltf_accessor_read_float(acc, k, v.uv1, 2);
                             else if (attr.index == 2)
                                 cgltf_accessor_read_float(acc, k, v.uv2, 2);
+                            break;
+                        case cgltf_attribute_type_color:
+                            if (attr.index == 0)
+                                cgltf_accessor_read_float(acc, k, v.color, 3);
                             break;
                         case cgltf_attribute_type_joints:
                             if (attr.index < 3) {

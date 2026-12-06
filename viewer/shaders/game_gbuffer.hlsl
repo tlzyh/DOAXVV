@@ -37,7 +37,7 @@ float4 alpha_tested(float4 texel)
 GBuffer ps_cloth(PSIn p, bool front : SV_IsFrontFace)
 {
     Frame f = surface_frame(p, front);
-    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb);
+    float3 albedo = material_color(alpha_tested(sample_slot(tex0, p, 0)).rgb) * p.color;
     float3 n = apply_normal_map(f, sample_slot(tex1, p, 1).xyz);
     return gbuffer(albedo, n, sample_slot(tex2, p, 2));
 }
@@ -62,7 +62,7 @@ GBuffer ps_cloth_flat(PSIn p, bool front : SV_IsFrontFace)
     Frame f = surface_frame(p, front);
     float4 texel = sample_slot(tex0, p, 0);
     clip(scene_alpha(p, texel.a) - hdr_rate.x);
-    float3 albedo = material_color(texel.rgb);
+    float3 albedo = material_color(texel.rgb) * p.color;
     return gbuffer(albedo, f.n, sample_slot(tex1, p, 1));
 }
 

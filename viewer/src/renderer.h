@@ -24,6 +24,7 @@ struct Vertex {
     float uv0[2];
     float uv1[2];
     float uv2[2];
+    float color[3];  // COLOR_0, 1 when the glb has none; scene cards multiply the albedo by it
     uint8_t joints[12];
     float weights[12];
 };

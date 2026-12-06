@@ -170,6 +170,18 @@ def fog_block(fog, height_plane):
             "height_far": vec("gHeightFogFarMiddle"), "height_plane": r6(height_plane)}
 
 
+def scatter_block(fog, world_to_char, view_to_world):
+    """gLScatter* of the environment branch, sun direction in character space. Bit 256 of the material flags."""
+    def vec(name, n):
+        v = fog.get(name, [0, 0, 0, 0])
+        v = v if isinstance(v, list) else [v]
+        return r6(list(v)[:n])
+
+    sun = fog.get("gLScatterSunDir", [0, 1, 0, 0])
+    return {"sun_dir": r6(world_to_char(view_to_world(sun))), "sun_color": vec("gLScatterSunColor", 3),
+            "out": vec("gLScatterOutTmp", 3), "ray": vec("gLScatterRayTmp", 4), "mie": vec("gLScatterMieTmp", 4)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dump", nargs="?", default=os.path.join(export_gltf.OUT, "renderdoc", "misaki"))
@@ -326,6 +338,7 @@ def main():
         "sss": {"blur_param": [r6(v) for v in array(sss, "gBlurParam")],
                 "kernel": [r6(v) for v in array(sss, "gKernel")], "rate": r6(sss["gRateParam"])},
         "fog": fog_block(flatten(cbuffer(cs, "gSceneFogParam")), g.get("gInvViewY", [0, 1, 0, 0])),
+        "scatter": scatter_block(flatten(cbuffer(cs, "gSceneFogParam")), world_to_char, view_to_world),
         "suntan": suntan,
         "pbs": pbs,
         "materials": materials,

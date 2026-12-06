@@ -272,6 +272,18 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
         f4a(fog["height_middle"], height_middle_);
         f4a(fog["height_far"], height_far_);
     }
+    if (s["scatter"].type == Json::Object) {
+        const Json& sc = s["scatter"];
+        auto fna = [](const Json& j, float* o, int n) {
+            for (int k = 0; k < n && k < int(j.items.size()); ++k)
+                o[k] = j[size_t(k)].as_float();
+        };
+        fna(sc["sun_dir"], scatter_sun_dir_, 3);
+        fna(sc["sun_color"], scatter_sun_color_, 3);
+        fna(sc["out"], scatter_out_, 3);
+        fna(sc["ray"], scatter_ray_, 4);
+        fna(sc["mie"], scatter_mie_, 4);
+    }
 
     const Json& tone = s["tonemap"];
     exposure = tone["exposure"].as_float(1);
@@ -672,4 +684,12 @@ void GameScene::fill_frame(GameFrameConstants& f) const {
     f.height_density = {height_density_[0], height_density_[1], height_density_[2], height_density_[3]};
     f.height_middle = {height_middle_[0], height_middle_[1], height_middle_[2], height_middle_[3]};
     f.height_far = {height_far_[0], height_far_[1], height_far_[2], height_far_[3]};
+    XMVECTOR sun = XMVector3Normalize(XMVectorSet(scatter_sun_dir_[0], scatter_sun_dir_[1], scatter_sun_dir_[2], 0));
+    if (XMVectorGetX(XMVector3LengthSq(XMVectorSet(scatter_sun_dir_[0], scatter_sun_dir_[1], scatter_sun_dir_[2], 0))) < 1e-8f)
+        sun = XMVectorSet(0, 1, 0, 0);
+    XMStoreFloat4(&f.scatter_sun_dir, sun);
+    f.scatter_sun_color = {scatter_sun_color_[0], scatter_sun_color_[1], scatter_sun_color_[2], 0};
+    f.scatter_out = {scatter_out_[0], scatter_out_[1], scatter_out_[2], 0};
+    f.scatter_ray = {scatter_ray_[0], scatter_ray_[1], scatter_ray_[2], scatter_ray_[3]};
+    f.scatter_mie = {scatter_mie_[0], scatter_mie_[1], scatter_mie_[2], scatter_mie_[3]};
 }

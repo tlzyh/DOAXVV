@@ -52,6 +52,7 @@ struct GameFrameConstants {
     XMFLOAT4 env_hemi_dir{}, env_hemi_sky{}, env_hemi_ground{};
     XMFLOAT4 fog_distance{}, fog_density{}, fog_middle{}, fog_far{};
     XMFLOAT4 height_distance{}, height_density{}, height_middle{}, height_far{};
+    XMFLOAT4 scatter_sun_dir{}, scatter_sun_color{}, scatter_out{}, scatter_ray{}, scatter_mie{};
 };
 
 // Mirrors cbuffer GameDraw in shaders/game_common.hlsli; names follow the game constants.
@@ -149,6 +150,8 @@ private:
     float tone_curve_[256]{};
     float fog_distance_[4]{}, fog_density_[4]{}, fog_middle_[4]{}, fog_far_[4]{};
     float height_distance_[4]{}, height_density_[4]{}, height_middle_[4]{}, height_far_[4]{};
+    float scatter_sun_dir_[3]{}, scatter_sun_color_[3]{}, scatter_out_[3]{};
+    float scatter_ray_[4]{}, scatter_mie_[4]{};
     XMFLOAT4 bloom_offset_{}, bloom_scale_{}, sss_rate_{}, sss_blur_[4]{}, sss_kernel_[20]{};
     XMFLOAT4 captured_sss_blur_[4]{};
     std::string captured_skin_rows_;  // skin_materials.bin

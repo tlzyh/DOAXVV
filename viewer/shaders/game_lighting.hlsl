@@ -1,8 +1,9 @@
 // Deferred lighting ported from cs_b848e33994e7 (阶段总结.md 14):
 // character pixels: three character lights, hemisphere 0, IBL and the material parameter table.
 // stage pixels (stencil & 12 == 8): directional lights 3..5, hemisphere 1, the same IBL, then fog.
-// Left out of both: shadows (factor 1), point and spot lights, SSAO, atmospheric scatter and the
+// Left out of both: shadows (factor 1), point and spot lights, SSAO and the
 // sweat drop wet light (its direction is in game view space).
+// Stage pixels also get the capture's ray/mie scatter (material flags bit 256).
 // stencil & 15 == 5: skin, written to the three skin buffers for the SSS passes
 // stencil & 12 == 4: other character materials, written to the HDR target
 #include "game_common.hlsli"
@@ -107,6 +108,23 @@ float3 apply_fog(float3 color, float3 pos, uint flags)
     return color * trans + fog_col * dens + hcol * hdens * (1 - dens);
 }
 
+// Environment branch only (material flags bit 256). ext = exp(distance * gLScatterOutTmp),
+// transmittance = scatter_rate * (ext - 1) + 1, then the ray/mie phase from the capture.
+float3 apply_scatter(float3 color, float3 pos, float scatter_rate, float depth_offset, uint flags, float3 view_dir)
+{
+    if ((flags & 256) == 0)
+        return color;
+    float depth = length(pos - camera_pos.xyz) + depth_offset;
+    float3 ext = exp(depth * scatter_out.rgb);
+    float3 trans = scatter_rate * (ext - 1) + 1;
+    float nds = dot(scatter_sun_dir.xyz, view_dir);
+    float coeff = scatter_mie.w * nds + scatter_ray.w;
+    float denom = sqrt(max(coeff * coeff * coeff, 1e-6));
+    float3 inscatter = scatter_mie.rgb / denom + scatter_ray.rgb * (nds * nds + 1);
+    inscatter *= (1 - ext) * scatter_sun_color.rgb;
+    return color * trans + inscatter;
+}
+
 float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v, float3 pos)
 {
     float3 albedo = g0.rgb * (1 + m.emissive);
@@ -141,6 +159,7 @@ float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g
     float3 diff_total = diffuse * m.base_color.rgb + ibl_diffuse_light(n) * m.ibl_diffuse.rgb;
     float3 spec_total = spec * m.base_color.rgb + ibl_s;
     float3 color = (diff_total + env_hemisphere(m, n)) * albedo + g2.rgb * spec_total;
+    color = apply_scatter(color, pos, m.scatter_rate, m.scatter_depth_offset, m.flags, v);
     color = apply_fog(color, pos, m.flags);
     if (g3.w != 0)
         color = dot(color, LUMA);
