@@ -594,9 +594,106 @@ XMFLOAT4X4 aim_eye(const XMFLOAT4X4& bone, float yaw, float pitch) {
     return store(load(rx) * (load(ry) * load(bone)));
 }
 
+// FUN_142423500 / FUN_142421cf0. Angle unit DAT_143324a50 = 32768/pi, so a short converts with /kLookScale.
+// The record most slots of DAT_1439f69f0 point at (Misaki's slot 11 included): yaw ±11832, pitch ±5461,
+// pitch bias 910, and the last two shorts 25, 25. (abs(yaw) * 25) >> 8 is an extra Z then X on the same
+// matrix (FUN_142f02820, FUN_142f024e0). DAT_1434ced74 = 0.5 splits it: the neck takes the halfway
+// slerp from the chest, the head takes the whole aim. The sample point is 0.12 up the head (the float
+// at the table slot, +0xe24).
+constexpr float kLookScale = 10430.378f;
+constexpr float kYawLimit = 11832.f / kLookScale;
+constexpr float kPitchLimit = 5461.f / kLookScale;
+constexpr float kPitchBias = 910.f / kLookScale;
+constexpr float kNeckShare = 25.f / 256.f;
+constexpr float kHeadLift = 0.12f;
+
+float clampf(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }
+
+// The three in-place rotations, as matrices: Y (142f02680), X (142f024e0), Z (142f02820).
+XMMATRIX rot_y(float a) {
+    float c = std::cos(a), s = std::sin(a);
+    return load(XMFLOAT4X4(c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1));
+}
+XMMATRIX rot_x(float a) {
+    float c = std::cos(a), s = std::sin(a);
+    return load(XMFLOAT4X4(1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1));
+}
+XMMATRIX rot_z(float a) {
+    float c = std::cos(a), s = std::sin(a);
+    return load(XMFLOAT4X4(c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+}
+
+void set_rotation(XMFLOAT4X4& local, FXMVECTOR rotation) {
+    XMVECTOR s, r, t;
+    XMMatrixDecompose(&s, &r, &t, load(local));
+    local = store(XMMatrixScalingFromVector(s) * XMMatrixRotationQuaternion(rotation) *
+                  XMMatrixTranslationFromVector(t));
+}
+
 }  // namespace
 
+void Character::forward_attached() {
+    Part* costume = part(PartRole::Costume);
+    for (auto& p : parts_) {
+        if (&p == costume)
+            continue;
+        std::vector<int> override_of(p.model->nodes.size(), -1);
+        if (costume) {
+            for (size_t i = 0; i < p.model->nodes.size(); ++i) {
+                int src = costume->model->find_node(p.model->nodes[i].name);
+                if (src < 0)
+                    continue;
+                if (p.model->nodes[i].parent < 0) {
+                    override_of[i] = src;
+                } else {
+                    XMVECTOR s, r, t, s2, r2, t2;
+                    XMMatrixDecompose(&s, &r, &t, load(p.local[i]));
+                    XMMatrixDecompose(&s2, &r2, &t2, load(costume->local[src]));
+                    p.local[i] = store(XMMatrixScalingFromVector(s) * XMMatrixRotationQuaternion(r2) *
+                                       XMMatrixTranslationFromVector(t));
+                }
+            }
+        }
+        forward(p, override_of, costume, false);
+        assist_bones(p);
+    }
+}
+
 void Character::look_at(float x, float y, float z) {
+    Part* costume = part(PartRole::Costume);
+    if (costume && !costume->world.empty()) {
+        int neck = costume->model->find_node("MOT15_Neck");
+        int head = costume->model->find_node("MOT01_Head");
+        if (neck >= 0 && head >= 0) {
+            int chest = costume->model->nodes[size_t(neck)].parent;
+            const XMFLOAT4X4& cw = chest >= 0 ? costume->world[size_t(chest)] : costume->world[size_t(neck)];
+            XMVECTOR cs, chest_q, ct, hs, head_q, ht;
+            XMMatrixDecompose(&cs, &chest_q, &ct, load(cw));
+            XMMatrixDecompose(&hs, &head_q, &ht, load(costume->world[size_t(head)]));
+            // FUN_142f031d0: (0, +0xe24, 0) through the head matrix. Weight 1 uses this point, not the one a
+            // unit forward.
+            XMVECTOR sample = XMVectorAdd(ht, XMVectorScale(XMVector3Rotate(XMVectorSet(0, 1, 0, 0), head_q), kHeadLift));
+            XMVECTOR dir = XMVector3Normalize(XMVectorSubtract(XMVectorSet(x, y, z, 0), sample));
+            if (XMVectorGetX(XMVector3LengthSq(dir)) > 0.5f) {
+                XMVECTOR local = XMVector3Rotate(dir, XMQuaternionInverse(chest_q));
+                float lx = XMVectorGetX(local), ly = XMVectorGetY(local), lz = XMVectorGetZ(local);
+                float yaw = clampf(std::atan2(lx, lz), -kYawLimit, kYawLimit);
+                float pitch = clampf(std::atan2(-ly, std::sqrt(lx * lx + lz * lz)) + kPitchBias, -kPitchLimit,
+                                     kPitchLimit);
+                float share = std::fabs(yaw) * kNeckShare;
+                // identity, then Y, X, Z, X — each one left-multiplies, so the product is Rx Rz Rx Ry
+                XMMATRIX look = rot_x(share) * rot_z(share) * rot_x(pitch) * rot_y(yaw);
+                XMVECTOR aim = XMQuaternionMultiply(XMQuaternionRotationMatrix(look), chest_q);
+                XMVECTOR neck_q = XMQuaternionSlerp(chest_q, aim, 0.5f);
+                set_rotation(costume->local[size_t(neck)], XMQuaternionMultiply(neck_q, XMQuaternionInverse(chest_q)));
+                set_rotation(costume->local[size_t(head)], XMQuaternionMultiply(aim, XMQuaternionInverse(neck_q)));
+            }
+            bool scaled = use_body_scale && !body_scale_.empty();
+            forward(*costume, {}, nullptr, scaled);
+            assist_bones(*costume);
+            forward_attached();
+        }
+    }
     Part* face = part(PartRole::Face);
     if (!face || face->world.empty())
         return;

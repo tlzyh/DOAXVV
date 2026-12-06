@@ -141,6 +141,7 @@ private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
                     const std::vector<XMFLOAT4X4>& rest_world);
     void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool body_scale);
+    void forward_attached();
     static void assist_bones(Part& part);
     void apply_body_base(Part& part) const;
 

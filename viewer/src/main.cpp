@@ -448,13 +448,13 @@ int main(int argc, char** argv) {
             }
         }
         pose_character(app);
-        simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
-
         const CameraState& cam = app.camera;
         XMVECTOR eye = camera_eye(cam);
         XMFLOAT3 eye3_look;
         XMStoreFloat3(&eye3_look, eye);
+        // neck and head before physics, so hair is simulated on the turned head
         app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z);
+        simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
         XMMATRIX view = XMMatrixLookAtRH(eye, XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1),
                                          XMVectorSet(0, 1, 0, 0));
         XMMATRIX proj = XMMatrixPerspectiveFovRH(cam.fov, float(width) / float(std::max(height, 1)),
