@@ -47,7 +47,11 @@ cbuffer GameFrame : register(b0)
     float4 scatter_out;        // rgb extinction
     float4 scatter_ray;        // xyz, w phase weight
     float4 scatter_mie;        // xyz, w
-    row_major float4x4 shadow_vp; // sun shadow, used when FRAME_SHADOW is set
+    row_major float4x4 shadow_vp[3]; // three sun cascades
+    float4 shadow_splits;           // xyz view depth
+    float4 shadow_character;        // gShadowDensityFactor[0]
+    float4 shadow_sun;              // gShadowDensityFactor[1]
+    float4 shadow_fill;             // gShadowDotDensityFactor[1]
 };
 
 cbuffer GameDraw : register(b1)

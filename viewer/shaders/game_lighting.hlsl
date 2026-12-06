@@ -36,23 +36,34 @@ ByteAddressBuffer skin_rows : register(t10);  // 112-byte rows, read unaligned l
 Texture2D<float> shadow_map : register(t11);
 SamplerComparisonState shadow_sampler : register(s2);
 
-// 3x3 comparison PCF. Outside the map the pixel stays lit, so the island edge does not go black.
-float sun_shadow(float3 pos)
+// Three cascades at the beach frame's splits (5.8 / 16 / 131 m). Visibility is 1 in light.
+// The game then does shadowAmount * density.rgb + density.w, so a full shadow keeps some sun.
+float shadow_visibility(float3 pos)
 {
     if ((frame_flags & FRAME_SHADOW) == 0)
         return 1;
-    float4 s = mul(float4(pos, 1), shadow_vp);
+    float depth = dot(pos - camera_pos.xyz, camera_forward.xyz);
+    int c = 0;
+    if (depth > shadow_splits.x) c = 1;
+    if (depth > shadow_splits.y) c = 2;
+    if (depth > shadow_splits.z) return 1;
+    float4 s = mul(float4(pos, 1), shadow_vp[c]);
     s.xyz /= s.w;
-    float2 uv = float2(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
-    if (any(uv < 0) || any(uv > 1))
+    float2 uv = float2(s.x * 0.5 + 0.5, (0.5 - s.y * 0.5 + c) / 3.0);
+    if (uv.x < 0 || uv.x > 1 || uv.y < c / 3.0 || uv.y > (c + 1) / 3.0)
         return 1;
-    float receiver = s.z - 0.002;
-    float2 texel = 1.0 / 2048.0;
+    float receiver = s.z - 0.0015;
+    float2 texel = float2(1.0 / 2048.0, 1.0 / 6144.0);
     float sum = 0;
     [unroll] for (int y = -1; y <= 1; ++y)
         [unroll] for (int x = -1; x <= 1; ++x)
             sum += shadow_map.SampleCmpLevelZero(shadow_sampler, uv + float2(x, y) * texel, receiver);
     return sum / 9.0;
+}
+
+float3 shadow_tint(float vis, float4 density)
+{
+    return (1 - vis) * density.rgb + density.www;
 }
 
 RWTexture2D<float4> hdr_out : register(u0);
@@ -68,7 +79,7 @@ float3 hemisphere(MaterialRow m, float3 n)
 }
 
 // v points from the eye to the pixel, as in the game
-float4 shade_character(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v)
+float4 shade_character(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v, float3 pos)
 {
     float3 albedo = g0.rgb * (1 + m.emissive);
     float metal = m.specular.x, refl = m.specular.y;
@@ -83,17 +94,25 @@ float4 shade_character(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3,
     float3 diffuse = 0, spec = 0;
     [unroll] for (uint i = 0; i < 3; ++i)
     {
-        float3 l = light_dir[i].xyz, c = light_color[i].rgb;
+        float3 l = light_dir[i].xyz, rgb = light_color[i].rgb;
+        float3 diff_c = rgb;
+        float spec_k = 1;
+        if ((frame_flags & FRAME_SHADOW) != 0 && i == 0)
+        {
+            float vis = shadow_visibility(pos);
+            diff_c = rgb * shadow_tint(vis, shadow_character);
+            spec_k = vis;
+        }
         float nol = dot(n, l), snol = saturate(nol);
         if (nol > 0)
         {
-            diffuse += snol / PI * c;
+            diffuse += snol / PI * diff_c;
             float3 h = normalize(l - v);
             float loh = saturate(dot(l, h)), noh = saturate(dot(h, n));
-            spec = max(spec + ggx_fvis(loh, k, f0) * (m.specular.z * light_color[i].w * snol * ggx_d(noh, a2)) * c, 0);
+            spec = max(spec + ggx_fvis(loh, k, f0) * (m.specular.z * light_color[i].w * snol * ggx_d(noh, a2)) * rgb * spec_k, 0);
         }
-        diffuse += (saturate(nol * m.velvety_rim.x + m.velvety_rim.y) - snol) * c * m.velvety.rgb;
-        diffuse += saturate((1 - nol) * 0.5) * saturate(dot(l, v)) * rim_vis * c * m.rim.rgb;
+        diffuse += (saturate(nol * m.velvety_rim.x + m.velvety_rim.y) - snol) * diff_c * m.velvety.rgb;
+        diffuse += saturate((1 - nol) * 0.5) * saturate(dot(l, v)) * rim_vis * diff_c * m.rim.rgb;
     }
 
     float fr = saturate(gloss + refl);
@@ -146,7 +165,7 @@ float3 apply_scatter(float3 color, float3 pos, float scatter_rate, float depth_o
     return color * trans + inscatter;
 }
 
-float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v, float3 pos)
+float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g3, float3 v, float3 pos, uint stencil)
 {
     float3 albedo = g0.rgb * (1 + m.emissive);
     float metal = m.specular.x, refl = m.specular.y;
@@ -161,19 +180,34 @@ float4 shade_environment(MaterialRow m, float4 g0, float3 n, float4 g2, float4 g
     float3 diffuse = 0, spec = 0;
     [unroll] for (uint i = 0; i < 3; ++i)
     {
-        float3 l = env_light_dir[i].xyz, c = env_light_color[i].rgb;
-        if (i == 0)
-            c *= sun_shadow(pos);
+        float3 l = env_light_dir[i].xyz, rgb = env_light_color[i].rgb;
+        float3 diff_c = rgb;
+        float spec_k = 1;
+        // stencil bit 16 is the game's shadow enable. Light 0 uses the stage sun density;
+        // the other two use the softer dot-density, and share it for diffuse and specular.
+        if ((stencil & 16) != 0 && (frame_flags & FRAME_SHADOW) != 0)
+        {
+            float vis = shadow_visibility(pos);
+            float3 sh = 1 - vis;
+            if (i == 0)
+            {
+                diff_c = rgb * (sh * shadow_sun.rgb + shadow_sun.www);
+                spec_k = vis;
+            }
+            else
+                diff_c = rgb * (sh * shadow_fill.rgb + shadow_fill.www);
+        }
         float nol = dot(n, l), snol = saturate(nol);
         if (nol > 0)
         {
-            diffuse += snol / PI * c;
+            diffuse += snol / PI * diff_c;
             float3 h = normalize(l - v);
             float loh = saturate(dot(l, h)), noh = saturate(dot(h, n));
-            spec = max(spec + ggx_fvis(loh, k, f0) * (m.specular.z * env_light_color[i].w * snol * ggx_d(noh, a2)) * c, 0);
+            float3 spec_c = (i == 0) ? rgb * spec_k : diff_c;
+            spec = max(spec + ggx_fvis(loh, k, f0) * (m.specular.z * env_light_color[i].w * snol * ggx_d(noh, a2)) * spec_c, 0);
         }
-        diffuse += (saturate(nol * m.velvety_rim.x + m.velvety_rim.y) - snol) * c * m.velvety.rgb;
-        diffuse += saturate((1 - nol) * 0.5) * saturate(dot(l, v)) * rim_vis * c * m.rim.rgb;
+        diffuse += (saturate(nol * m.velvety_rim.x + m.velvety_rim.y) - snol) * diff_c * m.velvety.rgb;
+        diffuse += saturate((1 - nol) * 0.5) * saturate(dot(l, v)) * rim_vis * diff_c * m.rim.rgb;
     }
 
     float fr = saturate(gloss + refl);
@@ -309,10 +343,10 @@ void cs_main(uint3 id : SV_DispatchThreadID)
     }
     else if ((stencil & 12) == 4)
     {
-        hdr_out[id.xy] = shade_character(m, g0, n, g2, g3, v);
+        hdr_out[id.xy] = shade_character(m, g0, n, g2, g3, v, pos);
     }
     else if ((stencil & 12) == 8)
     {
-        hdr_out[id.xy] = shade_environment(m, g0, n, g2, g3, v, pos);
+        hdr_out[id.xy] = shade_environment(m, g0, n, g2, g3, v, pos, stencil);
     }
 }

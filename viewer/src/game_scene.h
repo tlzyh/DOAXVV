@@ -53,7 +53,11 @@ struct GameFrameConstants {
     XMFLOAT4 fog_distance{}, fog_density{}, fog_middle{}, fog_far{};
     XMFLOAT4 height_distance{}, height_density{}, height_middle{}, height_far{};
     XMFLOAT4 scatter_sun_dir{}, scatter_sun_color{}, scatter_out{}, scatter_ray{}, scatter_mie{};
-    XMFLOAT4X4 shadow_vp;  // world mode: sun shadow map. Character lighting does not read it.
+    XMFLOAT4X4 shadow_vp[3]{};  // three sun cascades. Character lighting does not read them.
+    XMFLOAT4 shadow_splits{};   // xyz view depth of each cascade
+    XMFLOAT4 shadow_character{}; // gShadowDensityFactor[0], character pixels
+    XMFLOAT4 shadow_sun{};       // gShadowDensityFactor[1], stage sun
+    XMFLOAT4 shadow_fill{};      // gShadowDotDensityFactor[1], the other two stage lights
 };
 
 // Mirrors cbuffer GameDraw in shaders/game_common.hlsli; names follow the game constants.

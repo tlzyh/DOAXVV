@@ -211,7 +211,8 @@ void GameRenderer::create_states(Renderer& renderer) {
     device_->CreateSamplerState(&sampler, &shadow_samp_);
 
     D3D11_TEXTURE2D_DESC shadow{};
-    shadow.Width = shadow.Height = 2048;
+    shadow.Width = 2048;
+    shadow.Height = 6144;
     shadow.MipLevels = shadow.ArraySize = 1;
     shadow.Format = DXGI_FORMAT_R32_TYPELESS;
     shadow.SampleDesc.Count = 1;
@@ -430,13 +431,9 @@ void GameRenderer::draw_shadow(ID3D11DeviceContext* c, Renderer& renderer, const
     if (!shadow_dsv_)
         return;
     XMFLOAT4X4 camera_vp = frame.view_proj;
-    frame.view_proj = frame.shadow_vp;
-    upload(c, frame_cb_.Get(), &frame, sizeof(frame));
     unbind(c);
     c->ClearDepthStencilView(shadow_dsv_.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     c->OMSetRenderTargets(0, nullptr, shadow_dsv_.Get());
-    D3D11_VIEWPORT vp{0, 0, 2048, 2048, 0, 1};
-    c->RSSetViewports(1, &vp);
     c->RSSetState(shadow_rs_.Get());
     c->OMSetDepthStencilState(ds_write_.Get(), 0);
     const float factor[4] = {};
@@ -451,7 +448,12 @@ void GameRenderer::draw_shadow(ID3D11DeviceContext* c, Renderer& renderer, const
     c->VSSetShaderResources(16, 1, &joints);
     c->PSSetSamplers(0, 1, wrap_.GetAddressOf());
     c->PSSetShader(shadow_ps_.Get(), nullptr, 0);
-    for (auto& item : items) {
+    for (int cascade = 0; cascade < 3; ++cascade) {
+        frame.view_proj = frame.shadow_vp[cascade];
+        upload(c, frame_cb_.Get(), &frame, sizeof(frame));
+        D3D11_VIEWPORT vp{0, float(cascade * 2048), 2048, 2048, 0, 1};
+        c->RSSetViewports(1, &vp);
+        for (auto& item : items) {
         if (!item.material || !is_deferred(item.material->family))
             continue;
         for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p) {
@@ -465,6 +467,7 @@ void GameRenderer::draw_shadow(ID3D11DeviceContext* c, Renderer& renderer, const
             c->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
             c->IASetIndexBuffer(prim.indices.Get(), prim.index_format, 0);
             c->DrawIndexed(prim.index_count, 0, 0);
+        }
         }
     }
     frame.view_proj = camera_vp;

@@ -561,14 +561,48 @@ int main(int argc, char** argv) {
             game.camera_forward = XMFLOAT4(forward.x, forward.y, forward.z, 0);
             shown.fill_frame(game);
             if (world) {
+                // Beach frame splits: gShadowCsScaleAndSplit[0..2].w = 5.8, 16, 131.1.
+                // Full shadow keeps 0.38 of the sun (1 + gShadowDensityFactor.xyz).
+                const float splits[4] = {0.3f, 5.8f, 16.0f, 131.1f};
+                game.shadow_splits = {splits[1], splits[2], splits[3], 0};
+                // Character branch uses density [0]; the stage sun uses [1]; the other two stage
+                // lights use the dot-density. Values from this frame's gGlobalParam.
+                game.shadow_character = {-0.83f, -0.90f, -0.92f, 1.f};
+                game.shadow_sun = {-0.6208f, -0.6144f, -0.6208f, 1.f};
+                game.shadow_fill = {-0.43456f, -0.43008f, -0.43456f, 1.f};
                 XMVECTOR to_light = XMVector3Normalize(XMLoadFloat4(&game.env_light_dir[0]));
                 if (XMVectorGetX(XMVector3LengthSq(to_light)) < 0.25f)
                     to_light = XMVectorSet(0.3f, 0.9f, 0.3f, 0);
                 XMVECTOR up = std::fabs(XMVectorGetY(to_light)) > 0.85f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0);
-                XMVECTOR focus = XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1);
-                XMMATRIX shadow_view = XMMatrixLookAtRH(XMVectorAdd(focus, XMVectorScale(to_light, 40)), focus, up);
-                XMMATRIX shadow_proj = XMMatrixOrthographicRH(40, 40, 1, 90);
-                XMStoreFloat4x4(&game.shadow_vp, XMMatrixMultiply(shadow_view, shadow_proj));
+                XMMATRIX inv_view = XMMatrixInverse(nullptr, view);
+                float aspect = float(width) / float(std::max(height, 1));
+                float tan_y = std::tan(cam.fov * 0.5f), tan_x = tan_y * aspect;
+                for (int cascade = 0; cascade < 3; ++cascade) {
+                    float n = splits[cascade], f = splits[cascade + 1];
+                    XMVECTOR corners[8], center = XMVectorZero();
+                    int k = 0;
+                    for (float d : {n, f})
+                        for (float sx : {-1.f, 1.f})
+                            for (float sy : {-1.f, 1.f}) {
+                                corners[k] = XMVector3TransformCoord(
+                                    XMVectorSet(sx * tan_x * d, sy * tan_y * d, -d, 1), inv_view);
+                                center = XMVectorAdd(center, corners[k]);
+                                ++k;
+                            }
+                    center = XMVectorScale(center, 0.125f);
+                    float radius = 0.5f;
+                    for (auto corner : corners)
+                        radius = std::max(radius, XMVectorGetX(XMVector3Length(XMVectorSubtract(corner, center))));
+                    XMVECTOR light_center = XMVector3TransformCoord(center, XMMatrixLookAtRH(
+                        XMVectorAdd(center, XMVectorScale(to_light, radius + 50)), center, up));
+                    float texel = (2 * radius) / 2048.f;
+                    float cx = std::floor(XMVectorGetX(light_center) / texel) * texel;
+                    float cy = std::floor(XMVectorGetY(light_center) / texel) * texel;
+                    XMMATRIX light_view = XMMatrixLookAtRH(XMVectorAdd(center, XMVectorScale(to_light, radius + 50)), center, up);
+                    XMMATRIX light_proj = XMMatrixOrthographicOffCenterRH(
+                        cx - radius, cx + radius, cy - radius, cy + radius, 1, radius * 2 + 100);
+                    XMStoreFloat4x4(&game.shadow_vp[cascade], XMMatrixMultiply(light_view, light_proj));
+                }
             }
             game.depth_param.x = near_plane;
             game.depth_param.y = far_plane;
