@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using namespace DirectX;
@@ -604,7 +605,6 @@ constexpr float kLookScale = 10430.378f;
 constexpr float kYawLimit = 11832.f / kLookScale;
 constexpr float kPitchLimit = 5461.f / kLookScale;
 constexpr float kPitchBias = 910.f / kLookScale;
-constexpr float kNeckShare = 25.f / 256.f;
 constexpr float kHeadLift = 0.12f;
 
 float clampf(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }
@@ -629,6 +629,56 @@ void set_rotation(XMFLOAT4X4& local, FXMVECTOR rotation) {
     local = store(XMMatrixScalingFromVector(s) * XMMatrixRotationQuaternion(rotation) *
                   XMMatrixTranslationFromVector(t));
 }
+
+// FUN_142423500 with param_7 == 0. Deltas are 16-bit, so a jump from +65° to -65° comes back across the front.
+// Positive pitch steps by >> 3, capped at 0x2d8. Yaw steps by / 24 (cap 0x16c) while it keeps its sign,
+// and by >> 4 when it reverses. The two extra angles step by >> 2 (cap 0x2d8) and >> 1 (cap 0xb6).
+int step_capped(unsigned delta, int shift, int cap) {
+    int s = int(delta >> shift);
+    return s > cap - 1 ? cap : s;
+}
+
+int step_pitch(short delta) {
+    unsigned u = (unsigned short)delta;
+    if (u < 0x8000)
+        return step_capped(u, 3, 0x2d8);
+    int i = int(u) - 0x10000;
+    return (((i >> 31) & 7) + i) >> 3;
+}
+
+int step_yaw(short delta, short current) {
+    unsigned d = (unsigned short)delta;
+    if ((unsigned short)current < 0x8000) {
+        if (d < 0x8000) {
+            int s = int(d / 0x18);
+            return s > 0x16b ? 0x16c : s;
+        }
+        int i = int(d) - 0x10000;
+        return (((i >> 31) & 0xf) + i) >> 4;
+    }
+    if (d >= 0x8000)
+        return (int(d) - 0x10000) / 0x18;
+    return step_capped(d, 4, 0x2d8);
+}
+
+int step_share_z(short delta) {
+    unsigned u = (unsigned short)delta;
+    if (u < 0x8000)
+        return step_capped(u, 2, 0x2d8);
+    int i = int(u) - 0x10000;
+    return (((i >> 31) & 3) + i) >> 2;
+}
+
+int step_share_x(short delta) {
+    unsigned u = (unsigned short)delta;
+    if (u < 0x8000) {
+        int s = int(u >> 1);
+        return s < 0xb6 ? s : 0xb6;
+    }
+    return (int(u) - 0x10000) / 2;
+}
+
+short advance(short current, int step) { return short(current + step); }
 
 }  // namespace
 
@@ -677,12 +727,23 @@ void Character::look_at(float x, float y, float z) {
             if (XMVectorGetX(XMVector3LengthSq(dir)) > 0.5f) {
                 XMVECTOR local = XMVector3Rotate(dir, XMQuaternionInverse(chest_q));
                 float lx = XMVectorGetX(local), ly = XMVectorGetY(local), lz = XMVectorGetZ(local);
-                float yaw = clampf(std::atan2(lx, lz), -kYawLimit, kYawLimit);
-                float pitch = clampf(std::atan2(-ly, std::sqrt(lx * lx + lz * lz)) + kPitchBias, -kPitchLimit,
-                                     kPitchLimit);
-                float share = std::fabs(yaw) * kNeckShare;
+                float yaw_r = clampf(std::atan2(lx, lz), -kYawLimit, kYawLimit);
+                float pitch_r = clampf(std::atan2(-ly, std::sqrt(lx * lx + lz * lz)) + kPitchBias, -kPitchLimit,
+                                       kPitchLimit);
+                short target_yaw = short(int(yaw_r * kLookScale));
+                short target_pitch = short(int(pitch_r * kLookScale));
+                // (|desired yaw| * 25) >> 8, from the clamped target, then smoothed on its own
+                int abs_yaw = std::abs(int(target_yaw));
+                short share_target = short((abs_yaw * 25) >> 8);
+                look_pitch_ = advance(look_pitch_, step_pitch(short(target_pitch - look_pitch_)));
+                look_yaw_ = advance(look_yaw_, step_yaw(short(target_yaw - look_yaw_), look_yaw_));
+                look_share_z_ = advance(look_share_z_, step_share_z(short(share_target - look_share_z_)));
+                look_share_x_ = advance(look_share_x_, step_share_x(short(share_target - look_share_x_)));
+                float yaw = look_yaw_ / kLookScale;
+                float pitch = look_pitch_ / kLookScale;
                 // identity, then Y, X, Z, X — each one left-multiplies, so the product is Rx Rz Rx Ry
-                XMMATRIX look = rot_x(share) * rot_z(share) * rot_x(pitch) * rot_y(yaw);
+                XMMATRIX look = rot_x(look_share_x_ / kLookScale) * rot_z(look_share_z_ / kLookScale) * rot_x(pitch) *
+                                rot_y(yaw);
                 XMVECTOR aim = XMQuaternionMultiply(XMQuaternionRotationMatrix(look), chest_q);
                 XMVECTOR neck_q = XMQuaternionSlerp(chest_q, aim, 0.5f);
                 set_rotation(costume->local[size_t(neck)], XMQuaternionMultiply(neck_q, XMQuaternionInverse(chest_q)));

@@ -112,6 +112,8 @@ public:
     void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
     // ChrEyeMoveParameters (bodybase.csv "eye"). Empty: the look limit is skipped.
     void set_eye_limits(std::vector<float> limits) { eye_limits_ = std::move(limits); }
+    // the four shorts FUN_142423500 keeps at +0xe32 / +0xe30 / +0xe2e / +0xe2c; a new character starts at 0
+    void reset_look() { look_yaw_ = look_pitch_ = look_share_z_ = look_share_x_ = 0; }
     // FUN_142614520 / FUN_142616990: both eyes turn toward a world point (the camera, when the
     // game's face flag +0x431 is set). Called after the pose, on the face part's world matrices.
     void look_at(float x, float y, float z);
@@ -157,4 +159,6 @@ private:
     int bust_char_ = 0;
     bool physics_stale_ = true;  // parts changed since the last build
     std::vector<float> eye_limits_;
+    // FUN_142423500's smoothed angles, in the 32768 = π units. Yaw, pitch, then the extra Z and X.
+    short look_yaw_ = 0, look_pitch_ = 0, look_share_z_ = 0, look_share_x_ = 0;
 };
