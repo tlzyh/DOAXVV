@@ -114,6 +114,14 @@ public:
     void set_eye_limits(std::vector<float> limits) { eye_limits_ = std::move(limits); }
     // the four shorts FUN_142423500 keeps at +0xe32 / +0xe30 / +0xe2e / +0xe2c; a new character starts at 0
     void reset_look() { look_yaw_ = look_pitch_ = look_share_z_ = look_share_x_ = 0; }
+    // SkinFlushParameters color A. The red-face capture is this color at t = 0 (character +0xd8).
+    void set_blush_color(const std::vector<float>& rgba);
+    // FUN_142619c60. on is pattern 2 (weight 1, 5 frames); off is pattern 3 (weight 0, 5 frames).
+    void blush(bool on);
+    // FUN_142619ad0, once per game frame (1 / fps).
+    void tick_blush(float dt, float fps);
+    void reset_blush();
+    DirectX::XMFLOAT4 blush_color() const { return blush_current_; }
     // Head, neck and eyes toward a world point. aim is the photo mode (camera slot, face +0x431):
     // off steps the four stored angles back to 0 and leaves the eyes on the pose.
     void look_at(float x, float y, float z, bool aim);
@@ -161,4 +169,9 @@ private:
     std::vector<float> eye_limits_;
     // FUN_142423500's smoothed angles, in the 32768 = π units. Yaw, pitch, then the extra Z and X.
     short look_yaw_ = 0, look_pitch_ = 0, look_share_z_ = 0, look_share_x_ = 0;
+    // FUN_142619c60 state: current +0x10, target +0x20, step +0x30, weight +0x40, counter +0x4c.
+    DirectX::XMFLOAT4 blush_base_{}, blush_current_{}, blush_target_{}, blush_step_{};
+    float blush_weight_ = 0, blush_target_weight_ = 0, blush_weight_step_ = 0, blush_time_ = 0;
+    int blush_counter_ = 0, blush_duration_ = 0;
+    bool blush_fading_ = false;
 };

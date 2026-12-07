@@ -1030,6 +1030,61 @@ void Character::simulate(int steps, bool hair, bool bust) {
     }
 }
 
+void Character::set_blush_color(const std::vector<float>& rgba) {
+    blush_base_ = {};
+    if (rgba.size() >= 4)
+        blush_base_ = {rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
+void Character::reset_blush() {
+    blush_current_ = blush_target_ = blush_step_ = {};
+    blush_weight_ = blush_target_weight_ = blush_weight_step_ = blush_time_ = 0;
+    blush_counter_ = blush_duration_ = 0;
+    blush_fading_ = false;
+}
+
+void Character::blush(bool on) {
+    // FacialFlushPattern: id 2 is (100, 5), id 3 is (0, 5). Weight is the ushort times 0.01,
+    // then clamped to [0, 1] (FUN_142619990) before FUN_142619c60.
+    const float weight = std::min(1.0f, std::max(0.0f, on ? 1.0f : 0.0f));
+    const int duration = 5;
+    blush_counter_ = 0;
+    blush_duration_ = duration;
+    blush_target_ = {blush_base_.x * weight, blush_base_.y * weight, blush_base_.z * weight, blush_base_.w * weight};
+    blush_target_weight_ = weight;
+    blush_fading_ = true;
+    const float inv = 1.0f / float(duration);
+    blush_step_ = {(blush_target_.x - blush_current_.x) * inv, (blush_target_.y - blush_current_.y) * inv,
+                   (blush_target_.z - blush_current_.z) * inv, (blush_target_.w - blush_current_.w) * inv};
+    blush_weight_step_ = (weight - blush_weight_) * inv;
+}
+
+void Character::tick_blush(float dt, float fps) {
+    if (!(fps > 0))
+        return;
+    blush_time_ += dt;
+    const float frame = 1.0f / fps;
+    for (int n = 0; n < 30 && blush_time_ >= frame; ++n) {
+        blush_time_ -= frame;
+        if (!blush_fading_)
+            continue;
+        if (blush_counter_ >= blush_duration_) {
+            blush_current_ = blush_target_;
+            blush_weight_ = blush_target_weight_;
+            blush_fading_ = false;
+            continue;
+        }
+        ++blush_counter_;
+        blush_current_.x += blush_step_.x;
+        blush_current_.y += blush_step_.y;
+        blush_current_.z += blush_step_.z;
+        blush_current_.w += blush_step_.w;
+        blush_weight_ += blush_weight_step_;
+    }
+    if (blush_time_ >= frame)
+        blush_time_ = 0;
+}
+
 std::vector<BoneSegment> Character::skeleton() const {
     std::vector<BoneSegment> out;
     for (auto& p : parts_) {

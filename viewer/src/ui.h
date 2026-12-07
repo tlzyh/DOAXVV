@@ -64,6 +64,8 @@ struct AppState {
     // 湿身: wet cloth and skin (story scenes use 0.75); off keeps the captured values
     bool wet = false;
     float wet_amount = 0.75f;
+    // 脸红: FacialFlushPattern 2 on, pattern 3 off (FUN_14221a7dd / FUN_142619c60)
+    bool blush = false;
     char filter[64] = {};
 
     int motion_set = -1;

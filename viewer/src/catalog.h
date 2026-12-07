@@ -37,6 +37,7 @@ struct CharacterEntry {
     std::string body_layout;
     std::vector<float> skin, skin_sss;  // ChrMisc Skin (5) and SkinSss (2), from bodybase.csv
     std::vector<float> eye;             // ChrEyeMoveParameters, the eye look limit (FUN_142616990)
+    std::vector<float> flush;           // SkinFlushParameters color A (FUN_141f53030 at t = 0)
     std::vector<BodyCollider> colliders;
 };
 

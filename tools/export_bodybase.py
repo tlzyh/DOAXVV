@@ -18,7 +18,8 @@ row[1] = Skin[4], row[4..7] = Skin[0..3], blur width = SkinSss[1].
 
 out\\models\\bodybase\\<code>.png
 out\\catalog\\bodybase.csv    row, code, layout, png, skin (5 floats), skin_sss (2 floats),
-                          eye (ChrEyeMoveParameters, the look limit FUN_142616990 reads)
+                          eye (ChrEyeMoveParameters, the look limit FUN_142616990 reads),
+                          flush (SkinFlushParameters color A, FUN_141f53030 at t = 0)
 """
 import collections
 import csv
@@ -91,12 +92,13 @@ def main():
         params = chr_misc(read_inflated(misc)) if misc else {}
         skin, sss = params.get("SkinParameters", ()), params.get("SkinSssParameters", ())
         eye = params.get("ChrEyeMoveParameters", ())
+        flush = params.get("SkinFlushParameters", ())
         rows.append([row, code, layouts[row], layout.rel(png), floats(skin[:5]), floats(sss[:2]),
-                     floats(eye)])
+                     floats(eye), floats(flush[:4])])
         print(row, code, layouts[row], rgba.shape[1], rgba.shape[0], "eye", len(eye))
     with open(os.path.join(layout.CATALOG, "bodybase.csv"), "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(["row", "code", "layout", "png", "skin", "skin_sss", "eye"])
+        w.writerow(["row", "code", "layout", "png", "skin", "skin_sss", "eye", "flush"])
         w.writerows(rows)
     print("wrote bodybase.csv", len(rows))
 

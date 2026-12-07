@@ -626,6 +626,11 @@ void view_panel(AppState& app) {
     ImGui::BeginDisabled(!app.wet);
     ImGui::SliderFloat("湿度", &app.wet_amount, 0, 1);
     ImGui::EndDisabled();
+    if (ImGui::Checkbox("脸红", &app.blush))
+        app.character.blush(app.blush);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("游戏渲染里的皮肤脸红。时间线图案 2：5 帧淡到这个角色的满色，\n"
+                          "关掉是图案 3：同样 5 帧淡回。遮罩是参数图的 alpha，汗湿材质的 w 为 0 的那一层不红。");
     ImGui::Checkbox("摄影模式", &v.photo);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("人物看向画面中心的四角方框。\n左键绕方框旋转，右键移动方框，滚轮缩放。");
@@ -951,6 +956,10 @@ void select_character(AppState& app, int index) {
                                 ch.body_layout, *app.renderer);
     app.character.set_eye_limits(ch.eye);
     app.character.reset_look();
+    app.character.set_blush_color(ch.flush);
+    app.character.reset_blush();
+    if (app.blush)
+        app.character.blush(true);
     if (app.scene.loaded())
         app.scene.set_skin(ch.skin, ch.skin_sss, *app.renderer);
     load_part(app, PartRole::Costume, app.costume_glb);

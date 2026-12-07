@@ -471,6 +471,7 @@ int main(int argc, char** argv) {
         // neck and head before physics, so hair is simulated on the turned head.
         // Photo mode is the game's free camera (FUN_1421447c0, DAT_143ce63b4): the character looks at the frame.
         app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z, app.view.photo);
+        app.character.tick_blush(dt, app.fps);
         simulate_physics(app, dt, screenshot.empty() ? -1 : 1);
         XMMATRIX view = XMMatrixLookAtRH(eye, XMVectorSet(cam.target[0], cam.target[1], cam.target[2], 1),
                                          XMVectorSet(0, 1, 0, 0));

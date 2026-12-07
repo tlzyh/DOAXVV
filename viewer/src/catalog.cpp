@@ -95,7 +95,8 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
     std::string base_error;
     if (read_csv(catalog / "bodybase.csv", bases, base_error)) {
         int b_row = bases.column("row"), b_layout = bases.column("layout"), b_png = bases.column("png"),
-            b_skin = bases.column("skin"), b_sss = bases.column("skin_sss"), b_eye = bases.column("eye");
+            b_skin = bases.column("skin"), b_sss = bases.column("skin_sss"), b_eye = bases.column("eye"),
+            b_flush = bases.column("flush");
         auto floats = [](const std::string& text) {
             std::vector<float> out;
             std::istringstream in(text);
@@ -114,6 +115,8 @@ bool Catalog::load(const std::filesystem::path& dir, std::string& error) {
                     }
                     if (b_eye >= 0)
                         ch.eye = floats(r[b_eye]);
+                    if (b_flush >= 0)
+                        ch.flush = floats(r[b_flush]);
                 }
     }
 

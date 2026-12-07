@@ -272,6 +272,8 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
                 c.params[0].x = wet;
                 c.params[0].y = 1 - wet;
             }
+            if (family == GameFamily::Skin)
+                c.params[8] = character.blush_color();
             for (int s = 0; s < 4; ++s) {
                 const TextureRef* ref = mat.slot(item.material->slot_map[s]);
                 const Texture* tex = ref && item.material->slot_map[s] == 0 ? base_override(*d.part, prim.material) : nullptr;
