@@ -18,10 +18,10 @@ class GameRenderer {
 public:
     bool reload(Renderer& renderer, std::string& log);
     // poses come from Character::collect; uncaptured materials are guessed by GameScene::material.
-    // wet >= 0 replaces the wet amount of wet cloth and skin (gWetClothAbsParameter, gSkinSweatParameter)
+    // wet >= 0 replaces wet cloth gWetClothAbsParameter.xy. sweat sets skin gSkinSweatParameter.xy to (1, 0).
     void gather(Character& character, GameScene& scene, Renderer& renderer, const DirectX::XMMATRIX& view,
                 std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items, const ModelMaterial* highlight,
-                float wet = -1);
+                float wet = -1, bool sweat = false);
     void render(Renderer& renderer, const GameScene& scene, const std::vector<GameDrawItem>& items,
                 GameFrameConstants& frame, const float background[3]);
     bool ready() const { return lighting_cs_ != nullptr; }

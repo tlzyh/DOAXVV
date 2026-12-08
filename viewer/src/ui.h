@@ -61,9 +61,11 @@ struct AppState {
 
     int character_index = -1;
     std::string costume_glb, hair_glb;
-    // 湿身: wet cloth and skin (story scenes use 0.75); off keeps the captured values
+    // 湿身: wet cloth only (story scenes use 0.75); off keeps the captured values
     bool wet = false;
     float wet_amount = 0.75f;
+    // 出汗: skin gSkinSweatParameter.xy = (1, 0), the watering-can frame. z and w stay captured.
+    bool sweat = false;
     // 脸红: FacialFlushPattern 2 on, pattern 3 off (FUN_14221a7dd / FUN_142619c60)
     bool blush = false;
     char filter[64] = {};

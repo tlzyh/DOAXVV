@@ -620,12 +620,16 @@ void view_panel(AppState& app) {
         simple_settings(app);
     ImGui::Checkbox("湿身", &app.wet);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("湿布料材质（ps_524852116c9f）在干、湿两张颜色图和两层法线之间混合，\n"
-                          "游戏模式里皮肤的汗湿也用同一个湿度；剧情湿身抓帧是 0.75");
+        ImGui::SetTooltip("湿布料材质（ps_524852116c9f）在干、湿两张颜色图和两层法线之间混合。\n"
+                          "剧情湿身抓帧是 0.75，喷水壶那帧的泳装是 1。");
     ImGui::SameLine();
     ImGui::BeginDisabled(!app.wet);
     ImGui::SliderFloat("湿度", &app.wet_amount, 0, 1);
     ImGui::EndDisabled();
+    ImGui::Checkbox("出汗", &app.sweat);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("游戏渲染的皮肤出汗。喷水壶那帧把 gSkinSweatParameter 的 xy 写成 (1, 0)，\n"
+                          "法线层 z、w 保持抓帧。湿光用皮肤材质行里的方向和颜色。");
     if (ImGui::Checkbox("脸红", &app.blush))
         app.character.blush(app.blush);
     if (ImGui::IsItemHovered())

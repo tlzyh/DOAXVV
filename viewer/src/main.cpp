@@ -508,7 +508,7 @@ int main(int argc, char** argv) {
         float clear[4] = {v.background[0], v.background[1], v.background[2], 1};
         if (app.render == RenderMode::Game && app.scene.loaded() && app.game.ready()) {
             app.game.gather(app.character, app.scene, renderer, view, joints, game_items, highlight,
-                            app.wet ? app.wet_amount : -1);
+                            app.wet ? app.wet_amount : -1, app.sweat);
             renderer.upload_joints(joints);
             GameFrameConstants game{};
             XMStoreFloat4x4(&game.view_proj, view_proj);

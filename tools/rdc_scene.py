@@ -16,7 +16,8 @@ Writes <dump>\\scene\\:
                     glb material the captured passes (shader family, render state, constants)
   materials.bin     runtime gMaterialParameterList (4096 x 144 bytes, ids from gIDandFresnel.xy;
                     260..321 are the PBSMat types of characters)
-  skin_materials.bin  runtime gSkinMaterialParameterList (112 bytes per row)
+  skin_materials.bin  runtime gSkinMaterialParameterList (112 bytes per row). gWetLightDir is
+                    turned from view space into character space, like the character lights
   ibl_diffuse.dds   ibl_specular.dds   environment cubes (RGBA16F, every mip)
   suntan.png        tan line mask sampled by the skin G-buffer shader (t10)
 """
@@ -157,6 +158,33 @@ def r6(v):
     return [round(float(x), 6) for x in v]
 
 
+def orient_skin_wet_light(dump, skin_table):
+    """gWetLightDir (row + 80) is in the capture's view space. Character lights and the viewer's
+    normals are in character space, so rotate it the same way as gDirectionalLightDir."""
+    lighting = find_draw(dump, LIGHTING_CS)
+    g = cbuffer(lighting["stages"]["cs"], "gGlobalParam")
+    view_rot = np.array(g["gInvView"], dtype=float).reshape(4, 4)[:3, :3]
+    matched = read_csv(os.path.join(dump, "draws_matched.csv"))
+    skin_body = next(r for r in matched if r["confirmed"] == "True" and r["ps"] == "ps_c89ae5936261"
+                     and "/costume/" in r["glb"])
+    body = load_draw(dump, int(skin_body["event"]))
+    palette = array(cbuffer(body["stages"]["vs"], "skinning_matrix_block"), "gSkinningMatrices")
+    rot = rot_y(yaw_of([p for p in palette if len(p) == 12]))
+
+    def to_char(v):
+        world = unit(np.asarray(v[:3], dtype=float) @ view_rot)
+        return unit(rot.T @ world)
+
+    data = bytearray(skin_table)
+    for r in range(0, len(data) - 91, 112):
+        d = struct.unpack_from("<3f", data, r + 80)
+        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 1e-12:
+            continue
+        out = to_char(d)
+        struct.pack_into("<3f", data, r + 80, float(out[0]), float(out[1]), float(out[2]))
+    return bytes(data)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dump", nargs="?", default=os.path.join(export_gltf.OUT, "renderdoc", "misaki"))
@@ -217,7 +245,7 @@ def main():
     with open(os.path.join(dump, "buffers", "%d.bin" % buffers["gMaterialParameterList"]["resource"]), "rb") as fh:
         material_table = fh.read()
     with open(os.path.join(dump, "buffers", "%d.bin" % buffers["gSkinMaterialParameterList"]["resource"]), "rb") as fh:
-        skin_table = fh.read()
+        skin_table = orient_skin_wet_light(dump, fh.read())
     with open(os.path.join(out_dir, "materials.bin"), "wb") as fh:
         fh.write(material_table)
     with open(os.path.join(out_dir, "skin_materials.bin"), "wb") as fh:

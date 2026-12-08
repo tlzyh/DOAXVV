@@ -1,7 +1,8 @@
 // Deferred lighting of the character pixels, ported from cs_b848e33994e7 (阶段总结.md 14):
 // the three character lights, hemisphere 0, IBL and the material parameter table.
-// Left out: shadows (factor 1), point and spot lights, SSAO, the environment branch and the
-// sweat drop wet light (its direction is in game view space).
+// Left out: shadows (factor 1), point and spot lights, SSAO and the environment branch.
+// The sweat wet light (skin row +64 color, +80 direction) is included. rdc_scene.py stores that
+// direction in character space, the same space as light_dir.
 // stencil & 15 == 5: skin, written to the three skin buffers for the SSS passes
 // stencil & 12 == 4: other character materials, written to the HDR target
 #include "game_common.hlsli"
@@ -149,6 +150,17 @@ SkinResult shade_skin(MaterialRow m, uint row, float4 g0, float3 n, float4 g2, f
                 float loh = saturate(dot(l, h)), noh = saturate(dot(h, n2));
                 sum += ggx_fvis(loh, ks, f0s) * (skin_f(row, 60) * saturate(nol) * ggx_d(noh, a2s)) * light_color[j].rgb;
             }
+        }
+        // cs_b848e33994e7 after the three lights: one more lobe along gWetLightDir, colored by
+        // gWetLightColor. Shadow factor is 1 here, as for the other lights.
+        float3 wet_l = float3(skin_f(row, 80), skin_f(row, 84), skin_f(row, 88));
+        float wet_nol = dot(n2, wet_l);
+        if (wet_nol > 0)
+        {
+            float3 h = normalize(wet_l - v);
+            float loh = saturate(dot(wet_l, h)), noh = saturate(dot(h, n2));
+            float3 wet_c = float3(skin_f(row, 64), skin_f(row, 68), skin_f(row, 72));
+            sum += ggx_fvis(loh, ks, f0s) * (skin_f(row, 60) * saturate(wet_nol) * ggx_d(noh, a2s)) * wet_c;
         }
         float fr2 = saturate(rs + gs);
         float fc2 = pow5(1 - saturate(dot(-v, n2)));

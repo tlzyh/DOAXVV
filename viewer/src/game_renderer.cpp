@@ -243,7 +243,7 @@ bool GameRenderer::ensure_targets(Renderer& renderer) {
 
 void GameRenderer::gather(Character& character, GameScene& scene, Renderer& renderer, const XMMATRIX& view,
                           std::vector<XMFLOAT4X4>& joints, std::vector<GameDrawItem>& items,
-                          const ModelMaterial* highlight, float wet) {
+                          const ModelMaterial* highlight, float wet, bool sweat) {
     if (!white_)
         return;
     std::vector<PrimitiveDraw> draws;
@@ -268,12 +268,18 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
             if (&mat == highlight)
                 c.flags |= GameHighlight;
             GameFamily family = item.material->family;
-            if (wet >= 0 && (family == GameFamily::WetCloth || family == GameFamily::Skin)) {
+            if (wet >= 0 && family == GameFamily::WetCloth) {
                 c.params[0].x = wet;
                 c.params[0].y = 1 - wet;
             }
-            if (family == GameFamily::Skin)
+            if (family == GameFamily::Skin) {
+                // Watering-can frame: xy becomes (1, 0). The normal slices z and w stay captured.
+                if (sweat) {
+                    c.params[0].x = 1;
+                    c.params[0].y = 0;
+                }
                 c.params[8] = character.blush_color();
+            }
             for (int s = 0; s < 4; ++s) {
                 const TextureRef* ref = mat.slot(item.material->slot_map[s]);
                 const Texture* tex = ref && item.material->slot_map[s] == 0 ? base_override(*d.part, prim.material) : nullptr;
