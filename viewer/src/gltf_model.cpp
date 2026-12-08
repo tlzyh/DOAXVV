@@ -201,6 +201,7 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
                 v.weights[0] = 1;
             }
             int joint_sets = 0;
+            bool has_uv3 = false;
             for (size_t a = 0; a < p.attributes_count; ++a) {
                 const cgltf_attribute& attr = p.attributes[a];
                 const cgltf_accessor* acc = attr.data;
@@ -217,6 +218,10 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
                                 cgltf_accessor_read_float(acc, k, v.uv1, 2);
                             else if (attr.index == 2)
                                 cgltf_accessor_read_float(acc, k, v.uv2, 2);
+                            else if (attr.index == 3) {
+                                cgltf_accessor_read_float(acc, k, v.uv3, 2);
+                                has_uv3 = true;
+                            }
                             break;
                         case cgltf_attribute_type_joints:
                             if (attr.index < 3) {
@@ -236,6 +241,10 @@ bool GltfModel::load(const std::filesystem::path& file, Renderer& renderer, std:
                 if (attr.type == cgltf_attribute_type_joints)
                     joint_sets = std::max(joint_sets, int(attr.index) + 1);
             }
+            // Skin detail and suntan are TEXCOORD1.zw (uv3). A mesh without that set keeps uv2.
+            if (!has_uv3)
+                for (auto& v : vertices)
+                    std::memcpy(v.uv3, v.uv2, sizeof(v.uv3));
             ModelPrimitive prim;
             prim.mesh = mesh;
             prim.material = index_of(p.material, data->materials);

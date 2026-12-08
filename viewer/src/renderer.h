@@ -24,6 +24,7 @@ struct Vertex {
     float uv0[2];
     float uv1[2];
     float uv2[2];
+    float uv3[2];  // TEXCOORD1.zw; skin detail and suntan. Copied from uv2 when the mesh has no fourth set.
     uint8_t joints[12];
     float weights[12];
 };
