@@ -290,17 +290,21 @@ void prims_named(const GltfModel& model, const std::string& name, std::vector<in
             into.push_back(int(p));
 }
 
-// FUN_141f487a0 writes the same visibility onto the node and its descendants. A descendant that has
-// its own integer is left for its own record.
-void add_disp_tree(const GltfModel& model, int node, const std::vector<int>& value, std::vector<int>& into) {
+// FUN_141f487a0 writes the same visibility onto the node and every descendant. A child's own integer
+// does not open another group.
+void add_disp_tree(const GltfModel& model, int node, std::vector<int>& into) {
     if (node < 0 || node >= int(model.nodes.size()))
         return;
     prims_named(model, model.nodes[node].name, into);
-    for (int child : model.nodes[node].children) {
-        if (child >= 0 && child < int(value.size()) && value[child] >= 0)
-            continue;
-        add_disp_tree(model, child, value, into);
-    }
+    for (int child : model.nodes[node].children)
+        add_disp_tree(model, child, into);
+}
+
+bool under_disp(const GltfModel& model, int node, const std::vector<int>& value) {
+    for (int p = model.nodes[node].parent; p >= 0; p = model.nodes[p].parent)
+        if (p < int(value.size()) && value[p] >= 0)
+            return true;
+    return false;
 }
 
 // FUN_141f485d0: COS_BREAK_DISP_TYPE 0 is shown at state 0 and hidden at state 1; 1 is the reverse.
@@ -333,10 +337,12 @@ void read_swimsuit(Part& part) {
     }
     const std::vector<int>& value = any_break ? brk : burst;
     for (int i = 0; i < int(value.size()); ++i) {
+        if (value[i] < 0 || under_disp(model, i, value))
+            continue;
         if (value[i] == 0)
-            add_disp_tree(model, i, value, part.swim_off);
+            add_disp_tree(model, i, part.swim_off);
         else if (value[i] == 1)
-            add_disp_tree(model, i, value, part.swim_on);
+            add_disp_tree(model, i, part.swim_on);
     }
     part.has_swimsuit_slip = !part.swim_on.empty();
 }

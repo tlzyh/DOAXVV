@@ -631,9 +631,9 @@ void view_panel(AppState& app) {
         app.character.set_swimsuit_slip(app.swimsuit_slip);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("节点整数 COS_BREAK_DISP_TYPE。勾上显示值为 1 的节点和它的子节点，\n"
-                          "藏起值为 0 的。没有这个整数的部位不动。\n"
-                          "美咲女仆装满破是 WGT_body_brk 和子节点 WGT_mizugi_brk。没有值为 1 的衣服不能勾。\n"
+        ImGui::SetTooltip("最外层的 COS_BREAK_DISP_TYPE。勾上显示值为 1 的节点和它的全部子节点，\n"
+                          "藏起值为 0 的整棵子树。子节点自己的整数不再另开一组。\n"
+                          "KAS_OWN_tk_02_a 勾上是 WGT_body_zbreak 和 WGT_mizugi1。没有值为 1 的衣服不能勾。\n"
                           "衣服上没有这个整数时，改用 COS_BURST_DISP_TYPE。");
     ImGui::Checkbox("出汗", &app.sweat);
     if (ImGui::IsItemHovered())
