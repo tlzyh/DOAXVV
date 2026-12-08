@@ -35,6 +35,9 @@ struct Part {
     std::vector<char> hidden;              // per primitive
     std::vector<int> variants;             // meshes WGT_A, WGT_B, ...: alternative looks, one shown at a time
     int variant = 0;
+    // 满破滑落 (FUN_141f485d0). Primitives shown at break state 0, shown at state 1.
+    bool has_swimsuit_slip = false;
+    std::vector<int> swim_off, swim_on, swim_hide;
     // the character's own skin color, replacing slot 0 of the costume's body skin materials
     std::shared_ptr<Texture> body_base;
     std::vector<char> body_skin;  // per material
@@ -125,6 +128,10 @@ public:
     // Head, neck and eyes toward a world point. aim is the photo mode (camera slot, face +0x431):
     // off steps the four stored angles back to 0 and leaves the eyes on the pose.
     void look_at(float x, float y, float z, bool aim);
+    // Break display state +0x368: 0 shows COS_BREAK_DISP_TYPE 0, 1 shows type 1. No type-1 node ignores it.
+    void set_swimsuit_slip(bool on);
+    bool swimsuit_slip() const { return swimsuit_slip_; }
+    bool has_swimsuit_slip() const;
     // static hand shapes: clip ids of the hand shape file hand_shape_hash (banks OPT_Hand_Left_Root /
     // _Right_Root), whose banks are used only then; -1 = the other hand banks follow clip_id
     int hand_shapes[2] = {-1, -1};
@@ -174,4 +181,5 @@ private:
     float blush_weight_ = 0, blush_target_weight_ = 0, blush_weight_step_ = 0, blush_time_ = 0;
     int blush_counter_ = 0, blush_duration_ = 0;
     bool blush_fading_ = false;
+    bool swimsuit_slip_ = false;
 };

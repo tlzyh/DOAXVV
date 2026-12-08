@@ -66,6 +66,8 @@ struct AppState {
     float wet_amount = 0.75f;
     // 出汗: skin gSkinSweatParameter.xy = (1, 0), the watering-can frame. z and w stay captured.
     bool sweat = false;
+    // 满破滑落: COS_BREAK_DISP_TYPE 1 (and its children) instead of type 0, when the costume has a type 1 node.
+    bool swimsuit_slip = false;
     // 脸红: FacialFlushPattern 2 on, pattern 3 off (FUN_14221a7dd / FUN_142619c60)
     bool blush = false;
     char filter[64] = {};

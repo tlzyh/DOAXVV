@@ -273,6 +273,74 @@ void Character::assist_bones(Part& part) {
     }
 }
 
+void apply_swimsuit(Part& part, bool slip) {
+    bool on = slip && part.has_swimsuit_slip;
+    for (int p : part.swim_off)
+        if (p >= 0 && p < int(part.hidden.size()))
+            part.hidden[p] = on;
+    for (int p : part.swim_on)
+        if (p >= 0 && p < int(part.hidden.size()))
+            part.hidden[p] = !on;
+}
+
+// The drawable primitive sits on mesh_<name>, while the cpf flag is on the WGT_* node of the same name.
+void prims_named(const GltfModel& model, const std::string& name, std::vector<int>& into) {
+    for (size_t p = 0; p < model.primitives.size(); ++p)
+        if (model.mesh_names[model.primitives[p].mesh] == name)
+            into.push_back(int(p));
+}
+
+// FUN_141f487a0 writes the same visibility onto the node and its descendants. A descendant that has
+// its own integer is left for its own record.
+void add_disp_tree(const GltfModel& model, int node, const std::vector<int>& value, std::vector<int>& into) {
+    if (node < 0 || node >= int(model.nodes.size()))
+        return;
+    prims_named(model, model.nodes[node].name, into);
+    for (int child : model.nodes[node].children) {
+        if (child >= 0 && child < int(value.size()) && value[child] >= 0)
+            continue;
+        add_disp_tree(model, child, value, into);
+    }
+}
+
+// FUN_141f485d0: COS_BREAK_DISP_TYPE 0 is shown at state 0 and hidden at state 1; 1 is the reverse.
+// Other values are left alone. A costume with no break integer uses COS_BURST_DISP_TYPE the same way
+// (FUN_141f489e0). The checkbox exists only when some node is 1.
+void read_swimsuit(Part& part) {
+    part.swim_off.clear();
+    part.swim_on.clear();
+    part.swim_hide.clear();
+    part.has_swimsuit_slip = false;
+    if (part.cpf.size() < 0x40)
+        return;
+    const GltfModel& model = *part.model;
+    Cpf c{part.cpf};
+    size_t nodecp = c.u32(c.u32(0x20));
+    uint32_t count = c.u32(nodecp + 0x14), table = c.u32(nodecp + 0x20);
+    std::vector<int> brk(model.nodes.size(), -1), burst(model.nodes.size(), -1);
+    bool any_break = false;
+    for (uint32_t i = 0; i < count && i < model.nodes.size(); ++i) {
+        uint32_t rel = c.u32(nodecp + table + 4 * i);
+        if (!rel)
+            continue;
+        size_t cp = nodecp + rel;
+        if (size_t e = c.find(cp, key_hash("COS_BREAK_DISP_TYPE"), 1)) {
+            brk[i] = int(c.u32(e + 4));
+            any_break = true;
+        }
+        if (size_t e = c.find(cp, key_hash("COS_BURST_DISP_TYPE"), 1))
+            burst[i] = int(c.u32(e + 4));
+    }
+    const std::vector<int>& value = any_break ? brk : burst;
+    for (int i = 0; i < int(value.size()); ++i) {
+        if (value[i] == 0)
+            add_disp_tree(model, i, value, part.swim_off);
+        else if (value[i] == 1)
+            add_disp_tree(model, i, value, part.swim_on);
+    }
+    part.has_swimsuit_slip = !part.swim_on.empty();
+}
+
 void show_variant(Part& part, int index) {
     part.variant = index;
     for (size_t p = 0; p < part.model->primitives.size(); ++p)
@@ -379,6 +447,10 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
     sidecar(".ywrkprm", part.ywrkprm);
     sidecar(".cpf", part.cpf);
     read_assist(part);
+    if (role == PartRole::Costume) {
+        read_swimsuit(part);
+        apply_swimsuit(part, swimsuit_slip_);
+    }
     parts_.push_back(std::move(part));
     std::stable_sort(parts_.begin(), parts_.end(), [](const Part& a, const Part& b) { return a.role < b.role; });
     return true;
@@ -1028,6 +1100,20 @@ void Character::simulate(int steps, bool hair, bool bust) {
                 stack.push_back(c);
         }
     }
+}
+
+void Character::set_swimsuit_slip(bool on) {
+    swimsuit_slip_ = on;
+    for (Part& part : parts_)
+        if (part.role == PartRole::Costume)
+            apply_swimsuit(part, on);
+}
+
+bool Character::has_swimsuit_slip() const {
+    for (const Part& part : parts_)
+        if (part.role == PartRole::Costume && part.has_swimsuit_slip)
+            return true;
+    return false;
 }
 
 void Character::set_blush_color(const std::vector<float>& rgba) {

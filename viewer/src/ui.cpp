@@ -626,6 +626,15 @@ void view_panel(AppState& app) {
     ImGui::BeginDisabled(!app.wet);
     ImGui::SliderFloat("湿度", &app.wet_amount, 0, 1);
     ImGui::EndDisabled();
+    ImGui::BeginDisabled(!app.character.has_swimsuit_slip());
+    if (ImGui::Checkbox("满破滑落", &app.swimsuit_slip))
+        app.character.set_swimsuit_slip(app.swimsuit_slip);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("节点整数 COS_BREAK_DISP_TYPE。勾上显示值为 1 的节点和它的子节点，\n"
+                          "藏起值为 0 的。没有这个整数的部位不动。\n"
+                          "美咲女仆装满破是 WGT_body_brk 和子节点 WGT_mizugi_brk。没有值为 1 的衣服不能勾。\n"
+                          "衣服上没有这个整数时，改用 COS_BURST_DISP_TYPE。");
     ImGui::Checkbox("出汗", &app.sweat);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("游戏渲染的皮肤出汗。喷水壶那帧把 gSkinSweatParameter 的 xy 写成 (1, 0)，\n"
