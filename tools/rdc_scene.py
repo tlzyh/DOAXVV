@@ -185,6 +185,92 @@ def orient_skin_wet_light(dump, skin_table):
     return bytes(data)
 
 
+def write_atmosphere(dump, out_dir, yaw, origin):
+    """Fog, scatter and the point/spot lists bound by the hair shader, in character space.
+
+    ps_b4bf46237b69 lights every entry of those lists that the tile cull keeps. The index
+    buffer is not in the dump, so every finite light in the bound buffers is kept (a light
+    the game did not cull still uses this falloff; one outside its range contributes 0).
+    """
+    hair = None
+    events = sorted(int(n[:-5]) for n in os.listdir(os.path.join(dump, "draws")) if n.endswith(".json"))
+    for event in events:
+        d = load_draw(dump, event)
+        ps = d["stages"].get("ps") or {}
+        if ps.get("shader") == "ps_b4bf46237b69":
+            hair = d
+            break
+        if hair is None and any(cb.get("name") == "ps_scene_fog_cb" for cb in ps.get("cbuffers") or []):
+            hair = d
+    if hair is None:
+        return
+    ps = hair["stages"]["ps"]
+    fog = cbuffer(ps, "ps_scene_fog_cb")
+    default = cbuffer(ps, "ps_default_cb")
+    rot = rot_y(yaw)
+    origin = np.asarray(origin, dtype=float)
+
+    def pos(v):
+        return rot.T @ (np.asarray(v[:3], dtype=float) - origin)
+
+    def direc(v):
+        return rot.T @ np.asarray(v[:3], dtype=float)
+
+    def finite(vals):
+        return all(math.isfinite(x) and abs(x) < 1e5 for x in vals)
+
+    def lights_from(resource, stride, kind):
+        path = os.path.join(dump, "buffers", "%d.bin" % resource)
+        if not os.path.exists(path):
+            return []
+        raw = open(path, "rb").read()
+        found = []
+        for i in range(len(raw) // stride):
+            vals = struct.unpack_from("<%df" % (stride // 4), raw, i * stride)
+            if not finite(vals) or vals[3] <= 0.01:
+                continue
+            p = pos(vals)
+            found.append((float(np.linalg.norm(p)), vals, p))
+        found.sort(key=lambda item: item[0])
+        out = []
+        for _dist, vals, p in found[:8]:
+            if kind == "point":
+                out.append([r6(list(p) + [vals[3]]), r6(vals[4:8])])
+            else:
+                d = direc(vals[4:7])
+                cone = [vals[12], vals[13], 0, 0]
+                out.append([r6(list(p) + [vals[3]]), r6(list(d) + [0]), r6(vals[8:12]), r6(cone)])
+        return out
+
+    point_id = spot_id = None
+    for t in ps.get("textures") or []:
+        if t.get("name") == "gPointLightList":
+            point_id = t.get("resource")
+        elif t.get("name") == "gSpotLightList":
+            spot_id = t.get("resource")
+    data = {
+        "fog_middle": r6(fog.get("gFogMiddle", [0, 0, 0, 0])),
+        "fog_far": r6(fog.get("gFogFarMiddle", [0, 0, 0, 0])),
+        "fog_distance": r6(fog.get("gFogDistance", [0, 0, 0, 0])),
+        "fog_density": r6(fog.get("gFogDensity", [0, 0, 0, 0])),
+        "height_fog_middle": r6(fog.get("gHeightFogMiddle", [0, 0, 0, 0])),
+        "height_fog_far": r6(fog.get("gHeightFogFarMiddle", [0, 0, 0, 0])),
+        "height_fog_distance": r6(fog.get("gHeightFogDistance", [0, 0, 0, 0])),
+        "height_fog_density": r6(fog.get("gHeightFogDensity", [0, 0, 0, 0])),
+        "scatter_sun_color": r6(fog.get("gLScatterSunColor", [0, 0, 0, 0])),
+        "scatter_sun_dir": r6(list(direc(fog.get("gLScatterSunDir", [0, 0, 0, 0]))) + [0]),
+        "scatter_out": r6(fog.get("gLScatterOutTmp", [0, 0, 0, 0])),
+        "scatter_ray": r6(fog.get("gLScatterRayTmp", [0, 0, 0, 0])),
+        "scatter_mie": r6(fog.get("gLScatterMieTmp", [0, 0, 0, 0])),
+        "scatter_high": r6(default.get("gLScatterHighFreq", [0, 0, 0, 0])),
+        "points": lights_from(point_id, 32, "point") if point_id else [],
+        "spots": lights_from(spot_id, 64, "spot") if spot_id else [],
+    }
+    with open(os.path.join(out_dir, "atmosphere.json"), "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    print("atmosphere: %d point, %d spot" % (len(data["points"]), len(data["spots"])))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dump", nargs="?", default=os.path.join(export_gltf.OUT, "renderdoc", "misaki"))
@@ -324,6 +410,8 @@ def main():
             "params": params,
             "ambient": light_cb.get("gAmbientColor"),
         })
+
+    write_atmosphere(dump, out_dir, yaw, origin)
 
     scene = {
         "source": os.path.relpath(dump, export_gltf.OUT),

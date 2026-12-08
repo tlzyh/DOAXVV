@@ -24,6 +24,12 @@ cbuffer GameFrame : register(b0)
     float4 bloom_scale;       // bright pass gScale, w exp2 scale of the HDR alpha
     float4 bloom_weights[2];
     float4 tone;              // x exposure, y bloom scale, z blur step in source texels
+    float4 fog_middle, fog_far, fog_distance, fog_density;
+    float4 height_fog_middle, height_fog_far, height_fog_distance, height_fog_density;
+    float4 scatter_sun_color, scatter_sun_dir, scatter_out, scatter_ray, scatter_mie, scatter_high;
+    float4 point_pos[8], point_color[8];
+    float4 spot_pos[8], spot_dir[8], spot_color[8], spot_cone[8];
+    float4 local_counts;      // x point count, y spot count, z character origin y
     float4 tone_curve[64];    // 256 per-channel factors of the tone curve
     uint debug_view;
     uint frame_flags;         // GameFrameFlags

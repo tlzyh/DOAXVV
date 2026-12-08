@@ -214,6 +214,9 @@ bool GameScene::load(const fs::path& scene_dir, Renderer& renderer, std::string&
     }
     Json s = Json::parse(text.c_str());
     yaw = s["character"]["yaw"].as_float();
+    if (s["character"]["origin"].type == Json::Array)
+        origin_y_ = s["character"]["origin"][1].as_float();
+    load_atmosphere(dir / "atmosphere.json");
 
     const Json& set = s["light_sets"]["character"];
     for (int i = 0; i < 3; ++i) {
@@ -603,5 +606,75 @@ void GameScene::fill_frame(GameFrameConstants& f) const {
     f.bloom_weights[0] = {bloom_weights_[0], bloom_weights_[1], bloom_weights_[2], bloom_weights_[3]};
     f.bloom_weights[1] = {bloom_weights_[4], bloom_weights_[5], bloom_weights_[6], bloom_weights_[7]};
     f.tone = {exposure, bloom_scale, bloom_step_, 0};
+    f.fog_middle = fog_middle_;
+    f.fog_far = fog_far_;
+    f.fog_distance = fog_distance_;
+    f.fog_density = fog_density_;
+    f.height_fog_middle = height_fog_middle_;
+    f.height_fog_far = height_fog_far_;
+    f.height_fog_distance = height_fog_distance_;
+    f.height_fog_density = height_fog_density_;
+    f.scatter_sun_color = scatter_sun_color_;
+    f.scatter_sun_dir = scatter_sun_dir_;
+    f.scatter_out = scatter_out_;
+    f.scatter_ray = scatter_ray_;
+    f.scatter_mie = scatter_mie_;
+    f.scatter_high = scatter_high_;
+    std::copy(std::begin(point_pos_), std::end(point_pos_), f.point_pos);
+    std::copy(std::begin(point_color_), std::end(point_color_), f.point_color);
+    std::copy(std::begin(spot_pos_), std::end(spot_pos_), f.spot_pos);
+    std::copy(std::begin(spot_dir_), std::end(spot_dir_), f.spot_dir);
+    std::copy(std::begin(spot_color_), std::end(spot_color_), f.spot_color);
+    std::copy(std::begin(spot_cone_), std::end(spot_cone_), f.spot_cone);
+    f.local_counts = {point_count_, spot_count_, origin_y_, 0};
     std::copy(std::begin(tone_curve_), std::end(tone_curve_), f.tone_curve);
+}
+
+void GameScene::load_atmosphere(const fs::path& path) {
+    std::string text;
+    if (!read_file(path, text))
+        return;
+    Json a = Json::parse(text.c_str());
+    fog_middle_ = f4(a["fog_middle"]);
+    fog_far_ = f4(a["fog_far"]);
+    fog_distance_ = f4(a["fog_distance"]);
+    fog_density_ = f4(a["fog_density"]);
+    height_fog_middle_ = f4(a["height_fog_middle"]);
+    height_fog_far_ = f4(a["height_fog_far"]);
+    height_fog_distance_ = f4(a["height_fog_distance"]);
+    height_fog_density_ = f4(a["height_fog_density"]);
+    scatter_sun_color_ = f4(a["scatter_sun_color"]);
+    scatter_sun_dir_ = f4(a["scatter_sun_dir"]);
+    scatter_out_ = f4(a["scatter_out"]);
+    scatter_ray_ = f4(a["scatter_ray"]);
+    scatter_mie_ = f4(a["scatter_mie"]);
+    scatter_high_ = f4(a["scatter_high"]);
+    auto take = [](const Json& list, XMFLOAT4* pos, XMFLOAT4* extra, int n) {
+        int count = 0;
+        if (list.type != Json::Array)
+            return 0;
+        for (auto& item : list.items) {
+            if (count >= n || item.type != Json::Array || item.items.size() < 2)
+                break;
+            pos[count] = f4(item[0]);
+            extra[count] = f4(item[1]);
+            ++count;
+        }
+        return count;
+    };
+    point_count_ = float(take(a["points"], point_pos_, point_color_, 8));
+    // spots are stored as [pos, dir, color, cone]
+    spot_count_ = 0;
+    if (a["spots"].type == Json::Array) {
+        for (auto& item : a["spots"].items) {
+            if (spot_count_ >= 8 || item.type != Json::Array || item.items.size() < 4)
+                break;
+            int i = int(spot_count_);
+            spot_pos_[i] = f4(item[0]);
+            spot_dir_[i] = f4(item[1]);
+            spot_color_[i] = f4(item[2]);
+            spot_cone_[i] = f4(item[3]);
+            spot_count_ += 1;
+        }
+    }
 }

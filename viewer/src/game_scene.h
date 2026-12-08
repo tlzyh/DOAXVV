@@ -44,6 +44,14 @@ struct GameFrameConstants {
     XMFLOAT4 sss_rate, sss_blur[4], sss_kernel[20];
     XMFLOAT4 bloom_offset, bloom_scale, bloom_weights[2];
     XMFLOAT4 tone;  // exposure, bloom scale, blur step
+    // ps_b4bf46237b69: fog, aerial scatter, point and spot diffuse.
+    // local_counts: x point count, y spot count, z character origin y (height fog is game-world y).
+    XMFLOAT4 fog_middle, fog_far, fog_distance, fog_density;
+    XMFLOAT4 height_fog_middle, height_fog_far, height_fog_distance, height_fog_density;
+    XMFLOAT4 scatter_sun_color, scatter_sun_dir, scatter_out, scatter_ray, scatter_mie, scatter_high;
+    XMFLOAT4 point_pos[8], point_color[8];          // pos.w range, color.w attenuation
+    XMFLOAT4 spot_pos[8], spot_dir[8], spot_color[8], spot_cone[8];  // cone.x threshold, cone.y scale
+    XMFLOAT4 local_counts;
     float tone_curve[256];
     uint32_t debug_view = 0, flags = 0, pad[2] = {};
 };
@@ -114,6 +122,7 @@ public:
     void set_pbs(GameMaterial& m, int pbs);
     void reset_lights();
     void fill_frame(GameFrameConstants& frame) const;
+    void load_atmosphere(const std::filesystem::path& path);
     // the character's ChrMisc Skin (5 floats) and SkinSss (2 floats) into every skin parameter row;
     // empty restores the captured rows
     void set_skin(const std::vector<float>& skin, const std::vector<float>& sss, Renderer& renderer);
@@ -139,6 +148,12 @@ private:
     XMFLOAT4 captured_sss_blur_[4]{};
     std::string captured_skin_rows_;  // skin_materials.bin
     float bloom_weights_[8]{}, bloom_step_ = 1;
+    XMFLOAT4 fog_middle_{}, fog_far_{}, fog_distance_{}, fog_density_{};
+    XMFLOAT4 height_fog_middle_{}, height_fog_far_{}, height_fog_distance_{}, height_fog_density_{};
+    XMFLOAT4 scatter_sun_color_{}, scatter_sun_dir_{}, scatter_out_{}, scatter_ray_{}, scatter_mie_{}, scatter_high_{};
+    XMFLOAT4 point_pos_[8]{}, point_color_[8]{};
+    XMFLOAT4 spot_pos_[8]{}, spot_dir_[8]{}, spot_color_[8]{}, spot_cone_[8]{};
+    float origin_y_ = 0, point_count_ = 0, spot_count_ = 0;
     std::map<std::string, std::map<std::string, GameMaterial>> captured_;  // glb -> material name
     GameMaterial templates_[int(GameFamily::Count)];
     GameMaterial hair_blended_;  // hair template without the opaque pass
