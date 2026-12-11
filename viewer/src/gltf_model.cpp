@@ -110,13 +110,22 @@ void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::pa
 
     for (size_t i = 0; i < data->meshes_count; ++i) {
         const cgltf_mesh& mesh = data->meshes[i];
-        mesh_names.push_back(mesh.name ? mesh.name : "");
+        // cgltf copies extras.data for materials, but for meshes it only stores the JSON offsets.
+        std::string extra_json;
+        if (mesh.extras.data)
+            extra_json = mesh.extras.data;
+        else if (data->json && mesh.extras.end_offset > mesh.extras.start_offset)
+            extra_json.assign(data->json + mesh.extras.start_offset,
+                              data->json + mesh.extras.end_offset);
         int owner = -1;
-        if (mesh.extras.data) {
-            Json extra = Json::parse(mesh.extras.data);
-            owner = extra["owner_node"].as_int(-1);
-        }
+        if (!extra_json.empty())
+            owner = Json::parse(extra_json.c_str())["owner_node"].as_int(-1);
         mesh_owner.push_back(owner);
+        // The object name is 16 bytes. The list shows the owner node's full name.
+        if (owner >= 0 && owner < int(nodes.size()) && !nodes[size_t(owner)].name.empty())
+            mesh_names.push_back(nodes[size_t(owner)].name);
+        else
+            mesh_names.push_back(mesh.name ? mesh.name : "");
         for (size_t p = 0; p < mesh.primitives_count; ++p) {
             int m = index_of(mesh.primitives[p].material, data->materials);
             if (m < 0)
