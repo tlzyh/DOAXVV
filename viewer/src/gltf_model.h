@@ -81,6 +81,7 @@ public:
     std::vector<ModelMaterial> materials;
     std::vector<ModelImage> images;
     std::vector<std::string> mesh_names;
+    std::vector<int> mesh_owner;  // TMC node that owns each mesh (MeshNode +0x08), -1 if the glb has none
     std::vector<ModelPrimitive> primitives;
     float bounds_min[3] = {}, bounds_max[3] = {};
 

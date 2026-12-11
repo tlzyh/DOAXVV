@@ -430,7 +430,12 @@ def export_model(tmc, view, glb_path, textures=True, keep_dds=False, animations=
             })
         if not primitives:
             continue
-        doc["meshes"].append({"name": obj.name, "primitives": primitives})
+        doc["meshes"].append({
+            "name": obj.name,
+            "primitives": primitives,
+            # MeshNode +0x08. The object name is only 16 bytes and is not the node name.
+            "extras": {"owner_node": -1 if mesh_node is None else mesh_node.node},
+        })
         node = {"name": "mesh_" + obj.name, "mesh": len(doc["meshes"]) - 1}
         if mesh_node is not None and mesh_node.palette:
             # Vertices are stored in the space of the mesh's owner node (e.g. the head for hair).

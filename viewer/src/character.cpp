@@ -283,11 +283,15 @@ void apply_swimsuit(Part& part, bool slip) {
             part.hidden[p] = !on;
 }
 
-// The drawable primitive sits on mesh_<name>, while the cpf flag is on the WGT_* node of the same name.
-void prims_named(const GltfModel& model, const std::string& name, std::vector<int>& into) {
-    for (size_t p = 0; p < model.primitives.size(); ++p)
-        if (model.mesh_names[model.primitives[p].mesh] == name)
+// MeshNode +0x08 is the owner node. glb extras.owner_node carries it. Older glbs only match the name.
+void prims_of_node(const GltfModel& model, int node, std::vector<int>& into) {
+    const std::string& name = model.nodes[size_t(node)].name;
+    for (size_t p = 0; p < model.primitives.size(); ++p) {
+        int mesh = model.primitives[p].mesh;
+        int owner = mesh >= 0 && mesh < int(model.mesh_owner.size()) ? model.mesh_owner[size_t(mesh)] : -1;
+        if (owner == node || (owner < 0 && model.mesh_names[size_t(mesh)] == name))
             into.push_back(int(p));
+    }
 }
 
 // FUN_141f487a0 writes the same visibility onto the node and every descendant. A child's own integer
@@ -295,7 +299,7 @@ void prims_named(const GltfModel& model, const std::string& name, std::vector<in
 void add_disp_tree(const GltfModel& model, int node, std::vector<int>& into) {
     if (node < 0 || node >= int(model.nodes.size()))
         return;
-    prims_named(model, model.nodes[node].name, into);
+    prims_of_node(model, node, into);
     for (int child : model.nodes[node].children)
         add_disp_tree(model, child, into);
 }

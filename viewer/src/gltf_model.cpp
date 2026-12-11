@@ -111,6 +111,12 @@ void GltfModel::read_materials(const cgltf_data* data, const std::filesystem::pa
     for (size_t i = 0; i < data->meshes_count; ++i) {
         const cgltf_mesh& mesh = data->meshes[i];
         mesh_names.push_back(mesh.name ? mesh.name : "");
+        int owner = -1;
+        if (mesh.extras.data) {
+            Json extra = Json::parse(mesh.extras.data);
+            owner = extra["owner_node"].as_int(-1);
+        }
+        mesh_owner.push_back(owner);
         for (size_t p = 0; p < mesh.primitives_count; ++p) {
             int m = index_of(mesh.primitives[p].material, data->materials);
             if (m < 0)
