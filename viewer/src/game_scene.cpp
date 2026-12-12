@@ -56,6 +56,15 @@ GameFamily parse_family(const std::string& s) {
     return GameFamily::Pbs;
 }
 
+// Hair MtrCol is 12 rows; row 10.w is the hair highlight exponent (about 10..20).
+// Ornaments on the same glb are 13 rows and do not have that exponent (Misaki capture: cloth / PBS).
+bool hair_mtrcol(const ModelMaterial& mat) {
+    if (mat.mtrcol.size() < 11 || mat.mtrcol[10].size() < 4)
+        return false;
+    float w = mat.mtrcol[10][3];
+    return w >= 8.f && w <= 40.f;
+}
+
 MaterialRow parse_row(const Json& r) {
     MaterialRow row{};
     row.base_color = f4(r["base_color"]);
@@ -463,9 +472,15 @@ const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial&
     return nullptr;
 }
 
-GameMaterial& GameScene::material(const Part& part, int material_index) {
+GameMaterial& GameScene::material(const Part& part, int material_index, int submesh_blend) {
     const ModelMaterial& mat = part.model->materials[size_t(material_index)];
+    bool hair = part.role == PartRole::Hair && hair_mtrcol(mat);
+    int variant = hair ? (submesh_blend == 0 ? 0 : 1) : -1;
     std::string key = part.glb + "|" + mat.name;
+    if (variant == 0)
+        key += "|opaque";
+    else if (variant == 1)
+        key += "|blend";
     auto it = cache_.find(key);
     if (it != cache_.end())
         return it->second;
@@ -489,7 +504,8 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
     }
     GameFamily family = GameFamily::Cloth;
     bool blend = mat.alpha_mode == 2;
-    if (part.role == PartRole::Hair)
+    // Ornaments on a hair file do not have the hair MtrCol exponent; the capture draws them as cloth.
+    if (hair)
         family = GameFamily::Hair;
     else if (blend)
         family = GameFamily::Pbs;
@@ -501,14 +517,15 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
     else if (!mat.slot(1) || !mat.slot(2))
         family = GameFamily::ClothFlat;
     bool hidden = out.hidden;
-    set_family(out, family, mat, part.role == PartRole::Face);
+    set_family(out, family, mat, part.role == PartRole::Face, variant);
     out.hidden = hidden;
     if (hidden)
         out.source = "抓帧里没有画这个材质（默认隐藏）；" + out.source;
     return out;
 }
 
-void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source, bool face) {
+void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source, bool face,
+                          int submesh_blend) {
     bool blend = source.alpha_mode == 2;
     const GameMaterial& t = family == GameFamily::Hair && blend ? hair_blended_ : templates_[int(family)];
     bool hidden = m.hidden;
@@ -523,18 +540,44 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
         int map[4] = {0, 2, 3, 1};
         std::copy(std::begin(map), std::end(map), m.slot_map);
     }
+    // Fiona's capture: blend flag 0 is one double-sided opaque hair draw (cull none, gHDRRate.z = 1);
+    // blend flag 1 is the alpha-blended cards (cull back, gHDRRate 0,0,0,1). The template has both passes.
+    if (family == GameFamily::Hair) {
+        bool want_blend = submesh_blend != 0;
+        std::vector<GamePass> keep;
+        for (auto& p : m.passes)
+            if (p.blend == want_blend)
+                keep.push_back(p);
+        if (!keep.empty()) {
+            if (!want_blend)
+                for (auto& p : keep)
+                    p.cull_back = false;
+            m.passes = std::move(keep);
+            m.source += want_blend ? "；混合发片" : "；双面实心发片";
+        }
+    }
+    // The PBS template can be a costume piece drawn after the hair (Misaki mtl6_7, event 34548).
+    // Copying that event onto every guessed transparent piece paints the clothes over the hair.
+    // Fiona's frame draws the hair cards after the transparent clothes. Captured materials keep
+    // their own events; only guessed ones are pulled back in front of the blended hair.
+    if (family != GameFamily::Hair) {
+        int before_hair = 0;
+        bool have_hair = false;
+        for (const GamePass& hp : templates_[int(GameFamily::Hair)].passes)
+            if (hp.blend && (!have_hair || hp.event < before_hair)) {
+                before_hair = hp.event;
+                have_hair = true;
+            }
+        if (have_hair)
+            for (auto& p : m.passes)
+                if (p.blend && p.event >= before_hair)
+                    p.event = before_hair - 1;
+    }
     for (auto& p : m.passes) {
         if (!source.slot(m.slot_map[1]))
             p.constants.flags &= ~uint32_t(GameNormalMap | GameReflectionMap);
         if (!source.slot(m.slot_map[2]))
             p.constants.flags &= ~uint32_t(GameSpecMap);
-        // the template's opaque pass draws whole cards (a solid inner layer of the captured hair);
-        // which materials get one is not known, so masked ones cut at the glb alpha cutoff with the
-        // shader's sharpened alpha test (gHDRRate.x would cut too, but it also weights the glow)
-        if (family == GameFamily::Hair && !p.blend && source.alpha_mode == 1) {
-            p.constants.material_param.z = 1;
-            p.constants.material_param.w = source.alpha_cutoff;
-        }
         if ((family == GameFamily::Cloth || family == GameFamily::ClothFlat) && source.alpha_mode == 1)
             p.constants.hdr_rate.x = source.alpha_cutoff;
         // The PBS template is an opaque eye: slot 1 is a reflection map and gHDRRate.z forces alpha to 1.

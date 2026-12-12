@@ -256,7 +256,8 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
         const ModelMaterial& mat = model.materials[size_t(prim.material)];
         GameDrawItem item;
         item.primitive = &prim;
-        item.material = &scene.material(*d.part, prim.material);
+        item.material = &scene.material(*d.part, prim.material,
+                                        prim.submesh_raw.size() > 18 && prim.submesh_raw[18] == 0 ? 0 : 1);
         if (item.material->hidden)
             continue;
         item.depth = d.depth;
