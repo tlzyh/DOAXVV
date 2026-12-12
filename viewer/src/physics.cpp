@@ -346,7 +346,11 @@ void Physics::build(const std::vector<Part>& parts) {
                 chains_.push_back(std::move(c));
             }
         }
-        if (e1) {
+        // The face block's only collider is a 0.40 m sphere on MOT01_Head (nag, szk; hash 7d328af9).
+        // It is not one of the hair solver's colliders: the game keeps nag's ponytail on the authored
+        // hang, and this sphere pushes every strand out to its surface. The two face colliders seen on
+        // Misaki's hair object come from somewhere else (阶段总结.md 15.2).
+        if (e1 && part.role != PartRole::Face) {
             // +0x30: (file type, node, id) triples, file type 2 = ellipsoid, 1 = cylinder
             size_t head = e1 + 0x30, triples = data(b, head);
             uint32_t count = b.u32(e1 + 0x14);
