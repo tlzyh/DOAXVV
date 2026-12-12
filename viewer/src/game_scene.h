@@ -118,7 +118,7 @@ public:
     // draw setup of a glb material; materials missing from the capture get a template of
     // their family, guessed from the part role, the material name and the alpha mode
     GameMaterial& material(const Part& part, int material_index);
-    void set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source);
+    void set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source, bool face = false);
     void set_pbs(GameMaterial& m, int pbs);
     void reset_lights();
     void fill_frame(GameFrameConstants& frame) const;

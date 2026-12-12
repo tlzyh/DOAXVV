@@ -434,6 +434,7 @@ const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial&
                 return std::abs(std::log(double(std::max(a->index_count, 1u)) / std::max(b->index_count, 1u)));
             };
             std::vector<char> used(candidates.size(), 0);
+            bool too_far = false;
             for (const ModelMaterial* m : group) {
                 int best = -1;
                 for (bool free_only : {true, false}) {
@@ -445,10 +446,18 @@ const GameMaterial* GameScene::match_face(const Part& part, const ModelMaterial&
                 }
                 used[best] = 1;
                 if (m == &mat) {
+                    // A few dozen indices (a cheek decal) must not inherit an eye of several thousand.
+                    // 4x is wider than tongue (about 336..1056) and still rejects that decal.
+                    if (distance(m, candidates[best]) > std::log(4.0)) {
+                        too_far = true;
+                        break;
+                    }
                     from = glb + " " + candidates[best]->name;
                     return &mats.at(candidates[best]->name);
                 }
             }
+            if (too_far)
+                continue;
         }
     }
     return nullptr;
@@ -492,14 +501,14 @@ GameMaterial& GameScene::material(const Part& part, int material_index) {
     else if (!mat.slot(1) || !mat.slot(2))
         family = GameFamily::ClothFlat;
     bool hidden = out.hidden;
-    set_family(out, family, mat);
+    set_family(out, family, mat, part.role == PartRole::Face);
     out.hidden = hidden;
     if (hidden)
         out.source = "抓帧里没有画这个材质（默认隐藏）；" + out.source;
     return out;
 }
 
-void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source) {
+void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMaterial& source, bool face) {
     bool blend = source.alpha_mode == 2;
     const GameMaterial& t = family == GameFamily::Hair && blend ? hair_blended_ : templates_[int(family)];
     bool hidden = m.hidden;
@@ -507,6 +516,8 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
     m.hidden = hidden;
     m.captured = false;
     m.source = std::string("推测：") + family_name(family) + "，模板 " + t.source;
+    if (family == GameFamily::Pbs && blend && face)
+        m.source += "；混合贴片按槽 0 的透明度画";
     // four-slot hair (color, second color, normal, parameter map) has the normal map one slot later
     if (family == GameFamily::Hair && has_slot(source, 3)) {
         int map[4] = {0, 2, 3, 1};
@@ -526,6 +537,16 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
         }
         if ((family == GameFamily::Cloth || family == GameFamily::ClothFlat) && source.alpha_mode == 1)
             p.constants.hdr_rate.x = source.alpha_cutoff;
+        // The PBS template is an opaque eye: slot 1 is a reflection map and gHDRRate.z forces alpha to 1.
+        // A blended face decal keeps slot 0 color and alpha (the cheek mark's slot 1 is an ear normal map).
+        if (family == GameFamily::Pbs && blend && face) {
+            p.blend = true;
+            p.depth_write = false;
+            p.constants.flags &= ~uint32_t(GameReflectionMap | GameSpecAlbedo);
+            p.constants.hdr_rate = {0, 0, 0, 0};
+            p.constants.material_param.z = 0;
+            p.constants.material_param2.x = 1;
+        }
     }
     m.original = m.passes;
     m.original_pbs = m.pbs;

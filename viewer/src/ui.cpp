@@ -1023,7 +1023,7 @@ void game_material(AppState& app, Part& part, int index) {
     for (int f = 0; f < int(GameFamily::Count); ++f)
         families[f] = family_name(GameFamily(f));
     if (ImGui::Combo("着色器族", &family, families, IM_ARRAYSIZE(families)))
-        s.set_family(gm, GameFamily(family), mat);
+        s.set_family(gm, GameFamily(family), mat, part.role == PartRole::Face);
     const char* current = gm.pbs >= 0 ? s.pbs[size_t(gm.pbs)].name.c_str() : "抓帧常量";
     if (ImGui::BeginCombo("PBS 类型", current)) {
         if (ImGui::Selectable("原值", gm.pbs == gm.original_pbs && gm.passes.size() == gm.original.size()))
