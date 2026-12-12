@@ -1091,6 +1091,23 @@ void model_panel(AppState& app) {
                               "服装的 UV 布局（KAS_/MAR_ 一种，HON_ 一种）和角色不同时不换");
     }
 
+    if (part.color_sets.size() >= 2) {
+        if (part.color_set >= int(part.color_sets.size()))
+            part.color_set = -1;
+        const char* current = part.color_set < 0 ? "原来的" : part.color_sets[size_t(part.color_set)].name.c_str();
+        if (ImGui::BeginCombo("配色", current)) {
+            if (ImGui::Selectable("原来的", part.color_set < 0))
+                part.color_set = -1;
+            for (int s = 0; s < int(part.color_sets.size()); ++s)
+                if (ImGui::Selectable(part.color_sets[size_t(s)].name.c_str(), s == part.color_set))
+                    part.color_set = s;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("原来的是不套 ColorLis 的样子。\n"
+                              "KAS_OWN_za_63_a 的 _02 是抓帧里的浅色蕾丝，_01 是白底黑蕾丝。");
+    }
+
     if (!part.variants.empty()) {
         const std::string& current = model.mesh_names[part.variants[part.variant]];
         if (ImGui::BeginCombo("款式", current.c_str())) {

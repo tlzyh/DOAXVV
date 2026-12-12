@@ -26,6 +26,12 @@ struct AssistBone {
     float trans_percent = 0;
 };
 
+// One ColorLis palette. add is gMaterialAddColor per material index (材质号 + 3 in the table).
+struct ColorSet {
+    std::string name;
+    std::map<int, DirectX::XMFLOAT4> add;
+};
+
 struct Part {
     PartRole role = PartRole::Extra;
     std::string glb;  // relative to the out folder
@@ -35,6 +41,9 @@ struct Part {
     std::vector<char> hidden;              // per primitive
     std::vector<int> variants;             // meshes WGT_A, WGT_B, ...: alternative looks, one shown at a time
     int variant = 0;
+    // ColorLis palettes (two or more). -1 keeps the untinted costume; 0.. pick a palette.
+    std::vector<ColorSet> color_sets;
+    int color_set = -1;
     // 满破滑落 (FUN_141f485d0). Primitives shown at break state 0, shown at state 1.
     bool has_swimsuit_slip = false;
     std::vector<int> swim_off, swim_on, swim_hide;

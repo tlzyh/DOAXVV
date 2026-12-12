@@ -2,12 +2,16 @@
 
 #include <stb_image.h>
 
+#include "json.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 
 using namespace DirectX;
 
@@ -217,6 +221,37 @@ XMVECTOR arc(FXMVECTOR from, FXMVECTOR to) {
     return XMQuaternionNormalize(XMVectorSetW(c, 1 + d));
 }
 
+// out/catalog/color_sets.json: ColorLis palettes, two or more per costume. Loaded once.
+std::vector<ColorSet> color_sets_for(const std::filesystem::path& out_dir, const std::string& glb) {
+    static std::map<std::string, std::vector<ColorSet>> table;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        std::ifstream in(out_dir / "catalog" / "color_sets.json", std::ios::binary);
+        std::stringstream buffer;
+        buffer << in.rdbuf();
+        std::string text = buffer.str();
+        if (!text.empty()) {
+            Json root = Json::parse(text.c_str());
+            for (auto& [path, sets] : root.fields) {
+                for (auto& set : sets.items) {
+                    ColorSet cs;
+                    cs.name = set["name"].text;
+                    for (auto& row : set["add"].items) {
+                        if (row.items.size() < 4)
+                            continue;
+                        cs.add[row[0].as_int()] = {row[1].as_float(), row[2].as_float(), row[3].as_float(), 1};
+                    }
+                    if (!cs.add.empty())
+                        table[path].push_back(std::move(cs));
+                }
+            }
+        }
+    }
+    auto it = table.find(glb);
+    return it == table.end() ? std::vector<ColorSet>{} : it->second;
+}
+
 // x of the game's euler decomposition (exe FUN_141f5ca50)
 float euler_x(const XMFLOAT4X4& m) {
     if (std::fabs(m._13) >= 0.9999f)
@@ -416,6 +451,8 @@ bool Character::set_part(PartRole role, const std::string& glb, const std::files
     part.role = role;
     part.glb = glb;
     part.model = model;
+    part.color_sets = color_sets_for(out_dir, glb);
+    part.color_set = -1;
     part.hidden.assign(model->primitives.size(), 0);
     // untextured submeshes (no UVs either) are shadow / collision proxies the game draws only into depth:
     // every face's shadow model, not always named so (NYO_face_00 WGT_face1), AZS_hair_00 *cs_backhair_mm,

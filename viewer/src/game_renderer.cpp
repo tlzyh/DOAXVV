@@ -261,13 +261,25 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
         if (item.material->hidden)
             continue;
         item.depth = d.depth;
-        // Bubble cards (dmm_tks_paopao.rdc): +0x70 == 0 blends without writing depth, == 1 writes it.
+        // +0x70: depth write. +0x7C: 1 draws both sides (Fiona lace, the big cup), 0 culls back (bubbles).
         if (item.material->depth_from_submesh && prim.submesh_raw.size() > 28)
             item.depth_write = prim.submesh_raw[28] != 0 ? 1 : 0;
+        if (!item.material->captured && item.material->family != GameFamily::Hair && prim.submesh_raw.size() > 31)
+            item.cull_back = prim.submesh_raw[31] != 0 ? 0 : 1;
+        if (d.part->color_set >= 0 && d.part->color_set < int(d.part->color_sets.size())) {
+            auto it = d.part->color_sets[size_t(d.part->color_set)].add.find(prim.material);
+            if (it != d.part->color_sets[size_t(d.part->color_set)].add.end())
+                item.color_add = it->second;
+        }
         for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p) {
             const GamePass& pass = item.material->passes[p];
             GameDrawConstants& c = item.constants[p];
             c = pass.constants;
+            if (item.color_add.w > 0.5f) {
+                c.add_color.x = item.color_add.x;
+                c.add_color.y = item.color_add.y;
+                c.add_color.z = item.color_add.z;
+            }
             c.joint_offset = d.joint_offset;
             if (&mat == highlight)
                 c.flags |= GameHighlight;
@@ -344,7 +356,8 @@ void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDraw
     const float factor[4] = {};
     for (auto& e : list) {
         const GamePass& pass = e.item->material->passes[e.pass];
-        c->RSSetState(pass.cull_back ? cull_back_.Get() : cull_none_.Get());
+        bool cull_back = e.item->cull_back < 0 ? pass.cull_back : e.item->cull_back != 0;
+        c->RSSetState(cull_back ? cull_back_.Get() : cull_none_.Get());
         if (deferred) {
             c->OMSetDepthStencilState(ds_gbuffer_.Get(), UINT(pass.stencil));
             c->OMSetBlendState(bs_opaque_.Get(), factor, 0xFFFFFFFF);
