@@ -261,6 +261,9 @@ void GameRenderer::gather(Character& character, GameScene& scene, Renderer& rend
         if (item.material->hidden)
             continue;
         item.depth = d.depth;
+        // Bubble cards (dmm_tks_paopao.rdc): +0x70 == 0 blends without writing depth, == 1 writes it.
+        if (item.material->depth_from_submesh && prim.submesh_raw.size() > 28)
+            item.depth_write = prim.submesh_raw[28] != 0 ? 1 : 0;
         for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p) {
             const GamePass& pass = item.material->passes[p];
             GameDrawConstants& c = item.constants[p];
@@ -317,8 +320,15 @@ void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDraw
         for (size_t p = 0; p < std::min<size_t>(item.material->passes.size(), 2); ++p)
             list.push_back({&item, p});
     }
-    // opaque first in model order, then blended in capture order, far to near within a draw
-    std::stable_sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) {
+    auto writes_depth = [](const Entry& e) {
+        const GamePass& p = e.item->material->passes[e.pass];
+        if (e.item->depth_write >= 0 && p.blend)
+            return e.item->depth_write != 0;
+        return p.depth_write;
+    };
+    // opaque first in model order, then blended in capture order, far to near within a draw.
+    // Same event: the pass that does not write depth goes first (bubble cards, +0x70 == 0 then 1).
+    std::stable_sort(list.begin(), list.end(), [&](const Entry& a, const Entry& b) {
         const GamePass &pa = a.item->material->passes[a.pass], &pb = b.item->material->passes[b.pass];
         if (pa.blend != pb.blend)
             return pb.blend;
@@ -326,6 +336,9 @@ void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDraw
             return false;
         if (pa.event != pb.event)
             return pa.event < pb.event;
+        bool da = writes_depth(a), db = writes_depth(b);
+        if (da != db)
+            return !da;
         return a.item->depth > b.item->depth;
     });
     const float factor[4] = {};
@@ -336,7 +349,7 @@ void GameRenderer::draw_items(ID3D11DeviceContext* c, const std::vector<GameDraw
             c->OMSetDepthStencilState(ds_gbuffer_.Get(), UINT(pass.stencil));
             c->OMSetBlendState(bs_opaque_.Get(), factor, 0xFFFFFFFF);
         } else {
-            c->OMSetDepthStencilState(pass.depth_write ? ds_write_.Get() : ds_read_.Get(), 0);
+            c->OMSetDepthStencilState(writes_depth(e) ? ds_write_.Get() : ds_read_.Get(), 0);
             c->OMSetBlendState(pass.blend ? bs_alpha_.Get() : bs_opaque_.Get(), factor, 0xFFFFFFFF);
         }
         c->PSSetShader(family_ps_[int(e.item->material->family)].Get(), nullptr, 0);

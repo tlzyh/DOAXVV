@@ -1036,9 +1036,11 @@ void game_material(AppState& app, Part& part, int index) {
         }
         ImGui::EndCombo();
     }
-    for (auto& p : gm.passes)
-        ImGui::TextDisabled("%s  深度写 %s  %s  事件 %d", p.blend ? "混合" : "不透明", p.depth_write ? "是" : "否",
+    for (auto& p : gm.passes) {
+        const char* depth = gm.depth_from_submesh && p.blend ? "看 +0x70" : (p.depth_write ? "是" : "否");
+        ImGui::TextDisabled("%s  深度写 %s  %s  事件 %d", p.blend ? "混合" : "不透明", depth,
                             p.cull_back ? "剔除背面" : "双面", p.event);
+    }
 }
 
 void model_panel(AppState& app) {

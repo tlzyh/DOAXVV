@@ -12,6 +12,8 @@ struct GameDrawItem {
     ID3D11ShaderResourceView* textures[2][4] = {};
     ID3D11ShaderResourceView* slice1[2] = {};  // t5: slice 1 of the t2 volume, else the t2 texture
     float depth = 0;
+    // -1: the pass's own depth write. 0 or 1: this submesh, when the material says depth_from_submesh.
+    int depth_write = -1;
 };
 
 class GameRenderer {

@@ -590,7 +590,17 @@ void GameScene::set_family(GameMaterial& m, GameFamily family, const ModelMateri
             p.constants.material_param.z = 0;
             p.constants.material_param2.x = 1;
         }
+        // The PBS template can be Misaki's lace (mtl6_7): the only NoCull PBS in that scene, and it
+        // writes depth. Tsukushi's bubble frame draws every one of these cards with cull back.
+        // Copying NoCull draws the inside of the shell on top of the outside and the white alpha stacks.
+        if (family == GameFamily::Pbs && blend && p.blend)
+            p.cull_back = true;
     }
+    // +0x70 is per submesh, and one material has both values, so the draw reads it (GameDrawItem).
+    // Face decals stay depth-write off: their alpha is a mark, not a second shell.
+    m.depth_from_submesh = family == GameFamily::Pbs && blend && !face;
+    if (m.depth_from_submesh)
+        m.source += "；混合面剔除背面，写深度看子网格 +0x70";
     m.original = m.passes;
     m.original_pbs = m.pbs;
 }

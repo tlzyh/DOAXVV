@@ -101,6 +101,9 @@ struct GameMaterial {
     int pbs = -1;  // index into GameScene::pbs; -1: forward constants of the capture
     bool captured = false;
     bool hidden = false;  // the glb is in the capture but this material was not drawn there
+    // Guessed blend PBS: each submesh's +0x70 (submesh_raw[28]) chooses depth write. The shared
+    // material cannot, because one material covers both values (Tsukushi bubble cards).
+    bool depth_from_submesh = false;
     int slot_map[4] = {0, 1, 2, 3};  // glb texture slot read by shader slot t0..t3
     std::string source;  // where the setup came from, shown in the UI
 };
