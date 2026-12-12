@@ -376,8 +376,8 @@ int main(int argc, char** argv) {
                     part.hidden[p] = 1;
             }
     }
-    if (start_home && !home_idle(app))
-        app.status = "--home: no motion set of this character has clip 11";
+    if (start_home)
+        home_idle(app);
     if (start_pose >= 0 && !select_pose(app, start_pose))
         app.status = "--pose: no pose_cards.csv or no face bank with expression 7031";
     if (start_clip >= 0)

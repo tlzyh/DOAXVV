@@ -115,3 +115,35 @@ const MotionClip* MotionFile::clip(size_t bank, size_t index) {
     }
     return &clip;
 }
+
+bool MotionFile::frame0_rotations(size_t bank, size_t index, std::vector<std::array<float, 3>>& rotations,
+                                  uint32_t& frames) const {
+    if (bank >= banks.size() || index >= banks[bank].clip_offsets.size())
+        return false;
+    size_t nodes = banks[bank].names.size();
+    if (nodes == 0)
+        return false;
+    Reader r{data_, size_t(banks[bank].clip_offsets[index])};
+    uint32_t samples = r.get<uint32_t>();
+    if (!r.ok || samples == 0)
+        return false;
+    frames = samples - 1;
+    std::vector<uint8_t> animated(nodes * 9);
+    for (uint8_t& flag : animated)
+        flag = r.get<uint8_t>();
+    rotations.assign(nodes, {0, 0, 0});
+    for (size_t k = 0; k < nodes * 9 && r.ok; ++k) {
+        float first = r.get<float>();
+        unsigned channel = unsigned(k % 9);
+        if (channel >= 3 && channel <= 5)
+            rotations[k / 9][channel - 3] = first;
+        uint32_t extra = animated[k] ? samples - 1 : 0;
+        uint64_t bytes = uint64_t(extra) * 4;
+        if (uint64_t(r.pos) + bytes > data_.size()) {
+            r.ok = false;
+            break;
+        }
+        r.pos += size_t(bytes);
+    }
+    return r.ok;
+}

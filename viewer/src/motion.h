@@ -1,6 +1,7 @@
 // Reads out\motions\<hash>.vmot written by tools\export_motion.py.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -32,6 +33,10 @@ public:
     bool load(const std::filesystem::path& path, std::string& error);
     // decoded on first use; the bank's clip list keeps file offsets only
     const MotionClip* clip(size_t bank, size_t index);
+    // xyz rotations in radians at frame 0, plus the frame count (samples - 1).
+    // Reads the first sample of each channel and skips the rest of the clip.
+    bool frame0_rotations(size_t bank, size_t index, std::vector<std::array<float, 3>>& rotations,
+                          uint32_t& frames) const;
 
     std::vector<MotionBank> banks;
 

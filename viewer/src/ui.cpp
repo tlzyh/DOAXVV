@@ -3,9 +3,11 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 namespace {
 
@@ -141,24 +143,289 @@ void simulate_physics(AppState& app, float seconds, int fixed_steps) {
     app.character.simulate(steps, app.physics, app.bust);
 }
 
+namespace {
+
+constexpr int kHomeClip = 11;
+constexpr int kHomeFace = 7034;
+constexpr int kHomeMinFrames = 1500;  // kok's other frame-0 matches are 1097 and 677 frames
+constexpr float kHomeMaxDegrees = 1.f;  // stand-ins are under 0.1 degrees; a different stance is about 5
+
+bool bank0_has_clip(const Catalog& catalog, const std::string& hash, int id) {
+    auto it = catalog.clip_keys.find(hash);
+    if (it == catalog.clip_keys.end() || it->second.empty())
+        return false;
+    return it->second[0].count(uint32_t(id)) != 0;
+}
+
+bool file_has_clip(const Catalog& catalog, const std::string& hash, int id) {
+    auto it = catalog.clip_keys.find(hash);
+    if (it == catalog.clip_keys.end())
+        return false;
+    for (auto& bank : it->second)
+        if (bank.count(uint32_t(id)))
+            return true;
+    return false;
+}
+
+// body hash -> how many motion sets use it, in first-seen order
+std::vector<std::pair<std::string, int>> body_counts(const Catalog& catalog, int row) {
+    std::vector<std::pair<std::string, int>> counts;
+    auto it = catalog.motion_sets.find(row);
+    if (it == catalog.motion_sets.end())
+        return counts;
+    for (auto& set : it->second) {
+        std::vector<std::string> seen;
+        for (auto& b : set.banks) {
+            if (b.kind != "body" || std::find(seen.begin(), seen.end(), b.hash) != seen.end())
+                continue;
+            seen.push_back(b.hash);
+            auto found = std::find_if(counts.begin(), counts.end(), [&](auto& e) { return e.first == b.hash; });
+            if (found == counts.end())
+                counts.push_back({b.hash, 1});
+            else
+                ++found->second;
+        }
+    }
+    return counts;
+}
+
+float angle_delta(float a, float b) {
+    float d = a - b;
+    const float pi = 3.14159265358979323846f;
+    while (d > pi)
+        d -= 2.f * pi;
+    while (d < -pi)
+        d += 2.f * pi;
+    return std::fabs(d);
+}
+
+struct HomePose {
+    std::vector<std::string> names;
+    std::vector<std::array<float, 3>> rot;
+    std::unordered_map<std::string, size_t> index;
+};
+
+bool load_home_pose(const Catalog& catalog, HomePose& pose, std::string& error) {
+    static HomePose cached;
+    static bool ready = false;
+    if (ready) {
+        pose = cached;
+        return true;
+    }
+    const CharacterEntry* misaki = nullptr;
+    for (auto& c : catalog.characters)
+        if (c.code == "mis")
+            misaki = &c;
+    if (!misaki) {
+        error = "目录里没有海咲，没法对照主页待机";
+        return false;
+    }
+    auto counts = body_counts(catalog, misaki->row);
+    std::stable_sort(counts.begin(), counts.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    std::string hash;
+    for (auto& entry : counts)
+        if (bank0_has_clip(catalog, entry.first, kHomeClip)) {
+            hash = entry.first;
+            break;
+        }
+    if (hash.empty()) {
+        error = "海咲的身体库里没有剪辑 11";
+        return false;
+    }
+    auto file_it = catalog.motion_files.find(hash);
+    if (file_it == catalog.motion_files.end()) {
+        error = "海咲的主页待机动作没有导出";
+        return false;
+    }
+    MotionFile file;
+    if (!file.load(catalog.resolve(file_it->second), error)) {
+        error = "读不了海咲的主页待机动作";
+        return false;
+    }
+    int bank = -1;
+    for (size_t i = 0; i < file.banks.size(); ++i)
+        if (file.banks[i].kind == BankKind::Body) {
+            bank = int(i);
+            break;
+        }
+    auto keys = catalog.clip_keys.find(hash);
+    if (bank < 0 || keys == catalog.clip_keys.end() || size_t(bank) >= keys->second.size()) {
+        error = "海咲的身体库里没有剪辑 11";
+        return false;
+    }
+    auto clip = keys->second[size_t(bank)].find(kHomeClip);
+    uint32_t frames = 0;
+    if (clip == keys->second[size_t(bank)].end() ||
+        !file.frame0_rotations(size_t(bank), size_t(clip->second), cached.rot, frames)) {
+        error = "读不了海咲主页待机的第 0 帧";
+        return false;
+    }
+    cached.names = file.banks[size_t(bank)].names;
+    cached.index.clear();
+    for (size_t i = 0; i < cached.names.size(); ++i)
+        if (!cached.names[i].empty())
+            cached.index[cached.names[i]] = i;
+    ready = true;
+    pose = cached;
+    return true;
+}
+
+float pose_error_deg(const HomePose& ref, const std::vector<std::string>& names,
+                      const std::vector<std::array<float, 3>>& rot) {
+    double sum = 0;
+    int n = 0;
+    for (size_t i = 0; i < names.size() && i < rot.size(); ++i) {
+        if (names[i].empty())
+            continue;
+        auto it = ref.index.find(names[i]);
+        if (it == ref.index.end())
+            continue;
+        for (int c = 0; c < 3; ++c)
+            sum += angle_delta(rot[i][size_t(c)], ref.rot[it->second][size_t(c)]);
+        n += 3;
+    }
+    if (n < 24)
+        return 1.0e9f;
+    return float(sum / n * (180.0 / 3.14159265358979323846));
+}
+
+// Closest frame-0 match among clips longer than kHomeMinFrames. kok's 710 is 0.003 degrees and
+// another long clip (6278) is 0.03, so the first clip under the limit would be the wrong one.
+// -1 with an empty error means nothing was close enough. A load failure fills error.
+int match_home_clip(const Catalog& catalog, const std::string& hash, const HomePose& ref, std::string& error) {
+    auto file_it = catalog.motion_files.find(hash);
+    if (file_it == catalog.motion_files.end()) {
+        error = "常用身体库没有导出（先运行 tools\\export_motion.py）";
+        return -1;
+    }
+    MotionFile file;
+    if (!file.load(catalog.resolve(file_it->second), error)) {
+        error = "读不了常用身体库 " + hash.substr(0, 12);
+        return -1;
+    }
+    int bank = -1;
+    for (size_t i = 0; i < file.banks.size(); ++i)
+        if (file.banks[i].kind == BankKind::Body) {
+            bank = int(i);
+            break;
+        }
+    auto keys = catalog.clip_keys.find(hash);
+    if (bank < 0 || keys == catalog.clip_keys.end() || size_t(bank) >= keys->second.size())
+        return -1;
+    std::map<int, int> id_of;  // clip index -> smallest clip id
+    for (auto& entry : keys->second[size_t(bank)])
+        if (!id_of.count(entry.second) || int(entry.first) < id_of[entry.second])
+            id_of[entry.second] = int(entry.first);
+    int best_id = -1;
+    float best = 1.0e9f;
+    const std::vector<std::string>& names = file.banks[size_t(bank)].names;
+    for (auto& entry : id_of) {
+        std::vector<std::array<float, 3>> rot;
+        uint32_t frames = 0;
+        if (!file.frame0_rotations(size_t(bank), size_t(entry.first), rot, frames) || int(frames) <= kHomeMinFrames)
+            continue;
+        float degrees = pose_error_deg(ref, names, rot);
+        if (degrees < best) {
+            best = degrees;
+            best_id = entry.second;
+        }
+    }
+    if (best_id < 0 || best > kHomeMaxDegrees)
+        return -1;
+    return best_id;
+}
+
+int find_clip11_set(const Catalog& catalog, int row, std::string& hash_out) {
+    auto it = catalog.motion_sets.find(row);
+    if (it == catalog.motion_sets.end())
+        return -1;
+    for (int i = 0; i < int(it->second.size()); ++i)
+        for (auto& b : it->second[size_t(i)].banks)
+            if (b.kind == "body" && bank0_has_clip(catalog, b.hash, kHomeClip)) {
+                hash_out = b.hash;
+                return i;
+            }
+    return -1;
+}
+
+int find_face_set(const Catalog& catalog, int row, const std::string& body_hash) {
+    auto it = catalog.motion_sets.find(row);
+    if (it == catalog.motion_sets.end())
+        return -1;
+    for (int i = 0; i < int(it->second.size()); ++i) {
+        bool body = false, face = false;
+        for (auto& b : it->second[size_t(i)].banks) {
+            if (b.kind == "body" && b.hash == body_hash)
+                body = true;
+            if (b.kind == "face" && file_has_clip(catalog, b.hash, kHomeFace))
+                face = true;
+        }
+        if (body && face)
+            return i;
+    }
+    return -1;
+}
+
+}  // namespace
+
 bool home_idle(AppState& app) {
-    constexpr int HOME_CLIP = 11, HOME_FACE = 7034;
     const CharacterEntry* ch = current_character(app);
-    if (!ch)
+    if (!ch) {
+        app.status = "没有选中角色";
         return false;
-    auto has_home = [&] {
-        std::vector<int> ids = app.character.clip_ids();
-        return app.character.has_motion() && std::find(ids.begin(), ids.end(), HOME_CLIP) != ids.end();
-    };
-    int count = int(app.catalog.motion_sets[ch->row].size());
-    for (int i = 0; i < count && !has_home(); ++i)
-        select_motion(app, i);
-    if (!has_home())
+    }
+    auto sets = app.catalog.motion_sets.find(ch->row);
+    if (sets == app.catalog.motion_sets.end() || sets->second.empty()) {
+        app.status = "这个角色没有动作组";
         return false;
-    app.clip = HOME_CLIP;
+    }
+    std::string hash;
+    int set_index = find_clip11_set(app.catalog, ch->row, hash);
+    int clip = kHomeClip;
+    if (set_index < 0) {
+        auto counts = body_counts(app.catalog, ch->row);
+        if (counts.empty()) {
+            app.status = "这个角色没有身体动作";
+            return false;
+        }
+        auto most = std::max_element(counts.begin(), counts.end(),
+                                     [](auto& a, auto& b) { return a.second < b.second; });
+        hash = most->first;
+        HomePose ref;
+        std::string error;
+        if (!load_home_pose(app.catalog, ref, error)) {
+            app.status = error;
+            return false;
+        }
+        clip = match_home_clip(app.catalog, hash, ref, error);
+        if (!error.empty()) {
+            app.status = error;
+            return false;
+        }
+        if (clip < 0) {
+            app.status = "这个角色没有主页待机：常用身体库里没有剪辑 11，也没有和第 0 帧相近的长待机";
+            return false;
+        }
+        set_index = find_face_set(app.catalog, ch->row, hash);
+        if (set_index < 0) {
+            char text[160];
+            std::snprintf(text, sizeof(text), "找到待机剪辑 %d，但没有同时带这份身体库和表情 %d 的动作组", clip,
+                          kHomeFace);
+            app.status = text;
+            return false;
+        }
+    }
+    select_motion(app, set_index);
+    if (!app.character.has_motion())
+        return false;
+    app.clip = clip;
     app.frame = 0;
-    app.face_override = HOME_FACE;
+    app.face_override = kHomeFace;
     app.follow_script = false;
+    app.scroll_to_selection = true;
+    char text[96];
+    std::snprintf(text, sizeof(text), "主页待机：身体剪辑 %d，表情 %d", clip, kHomeFace);
+    app.status = text;
     return true;
 }
 
@@ -411,10 +678,11 @@ void motion_panel(AppState& app) {
     if (ImGui::Button("绑定姿势"))
         select_motion(app, -1);
     ImGui::SameLine();
-    if (ImGui::Button("主页待机") && !home_idle(app))
-        app.status = "这个角色的动作组里没有主页待机剪辑 11";
+    if (ImGui::Button("主页待机"))
+        home_idle(app);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("主页界面：身体剪辑 11 循环，表情固定 7034（海咲抓帧验证，不在动作脚本里）");
+        ImGui::SetTooltip("有剪辑 11 的角色循环播 11。没有的（kas、aya、kok、htm、hel）播常用身体库里\n"
+                          "长于 1500 帧、第 0 帧最接近海咲主页待机的那条。表情固定 7034，不走动作脚本");
     auto pose_keys = app.catalog.clip_keys.find(app.catalog.pose_bank);
     if (pose_keys != app.catalog.clip_keys.end() && !pose_keys->second.empty()) {
         const auto& ids = pose_keys->second[0];

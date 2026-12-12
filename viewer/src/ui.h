@@ -121,9 +121,9 @@ int script_face(const AppState& app, int* start = nullptr);
 void pose_character(AppState& app);
 // with app.physics or app.bust: game frames for seconds of real time (fixed_steps >= 0 overrides the count)
 void simulate_physics(AppState& app, float seconds, int fixed_steps = -1);
-// 主页待机, what the home screen plays (captured on Misaki, 阶段总结.md 10.6.1): body clip 11 looping
-// and the static expression 7034, neither in the motion scripts. Loads the first motion set whose
-// banks have clip 11 if the current one has not; false if none has.
+// 主页待机 (captured on Misaki, 阶段总结.md 10.6.1): body clip 11 looping and expression 7034.
+// Characters whose body banks have no clip 11 (kas, aya, kok, htm, hel) play the long clip in their
+// most-used body bank whose frame 0 is closest to Misaki's. False leaves the current motion alone.
 bool home_idle(AppState& app);
 // 姿势库: a clip of the generic pose bank (pose cards, 阶段总结.md 10.7) with the character's face bank,
 // the card's expression if it was matched, else 7031; false without pose_cards.csv or a face bank
