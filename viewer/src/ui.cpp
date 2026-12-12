@@ -644,6 +644,11 @@ void view_panel(AppState& app) {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("游戏渲染里的皮肤脸红。时间线图案 2：5 帧淡到这个角色的满色，\n"
                           "关掉是图案 3：同样 5 帧淡回。遮罩是参数图的 alpha，汗湿材质的 w 为 0 的那一层不红。");
+    if (ImGui::Checkbox("眨眼", &app.blink))
+        app.character.set_blink(app.blink);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("上眼皮自动眨眼。闭 4 帧，合拢停到第 7 帧，再睁 4 帧，\n"
+                          "然后在 80～300 帧里随机等下一次。默认关着，方便看静止的渲染。");
     ImGui::Checkbox("摄影模式", &v.photo);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("人物看向画面中心的四角方框。\n左键绕方框旋转，右键移动方框，滚轮缩放。");

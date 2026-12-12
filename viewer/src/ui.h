@@ -70,6 +70,8 @@ struct AppState {
     bool swimsuit_slip = false;
     // 脸红: FacialFlushPattern 2 on, pattern 3 off (FUN_14221a7dd / FUN_142619c60)
     bool blush = false;
+    // 眨眼: FUN_142617a00. Off by default so a still frame stays on the expression.
+    bool blink = false;
     char filter[64] = {};
 
     int motion_set = -1;

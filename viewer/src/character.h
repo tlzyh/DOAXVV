@@ -113,8 +113,14 @@ public:
     // face_id >= 0: expression clip id for the face banks (the script's df), played at face_frame
     // (frames since that expression started); faces lacking it follow clip_id at frame
     void pose(int clip_id, float frame, bool animate, int face_id = -1, float face_frame = 0);
-    // ChrEyeMoveParameters (bodybase.csv "eye"). Empty: the look limit is skipped.
-    void set_eye_limits(std::vector<float> limits) { eye_limits_ = std::move(limits); }
+    // ChrEyeMoveParameters (bodybase.csv "eye"). The first 16 floats are the look limit.
+    // Floats 18 and 19 (+0x48, +0x4c) are the eyelid follow scale and the close angle.
+    void set_eye_limits(std::vector<float> limits);
+    // Viewer switch. Off leaves the eyelids on the expression. On restarts at the end of a blink,
+    // so the first step only schedules the wait.
+    void set_blink(bool on);
+    // FUN_142617a00, once per game frame (1 / fps). The close is applied at the end of look_at.
+    void tick_blink(float dt, float fps);
     // the four shorts FUN_142423500 keeps at +0xe32 / +0xe30 / +0xe2e / +0xe2c; a new character starts at 0
     void reset_look() { look_yaw_ = look_pitch_ = look_share_z_ = look_share_x_ = 0; }
     // SkinFlushParameters color A. The red-face capture is this color at t = 0 (character +0xd8).
@@ -158,6 +164,11 @@ private:
     void apply_bank(Part& part, const LoadedBank& bank, size_t clip, float frame,
                     const std::vector<XMFLOAT4X4>& rest_world);
     void forward(Part& part, const std::vector<int>& root_override, const Part* source, bool body_scale);
+    void step_blink();
+    float blink_unit();
+    // FUN_142616e40 on OPT_Face_r_eyelid / OPT_Face_l_eyelid. aim uses the eye-local pitches
+    // from before the eyes themselves were turned.
+    void close_eyelids(bool aim, float right_pitch, float left_pitch);
     void forward_attached();
     static void assist_bones(Part& part);
     void apply_body_base(Part& part) const;
@@ -174,6 +185,12 @@ private:
     int bust_char_ = 0;
     bool physics_stale_ = true;  // parts changed since the last build
     std::vector<float> eye_limits_;
+    // FUN_142617a00. Phase +0x47c starts at 11, which is already the end of one blink (close 4,
+    // hold 3, open 4), so the first step schedules the wait. Wait +0x480, active +0x476.
+    float blink_clock_ = 0, blink_phase_ = 11.f, blink_wait_ = 0;
+    bool blink_on_ = false;
+    bool blink_active_ = true;
+    unsigned blink_rng_ = 0x6d2b79f5u;
     // FUN_142423500's smoothed angles, in the 32768 = π units. Yaw, pitch, then the extra Z and X.
     short look_yaw_ = 0, look_pitch_ = 0, look_share_z_ = 0, look_share_x_ = 0;
     // FUN_142619c60 state: current +0x10, target +0x20, step +0x30, weight +0x40, counter +0x4c.

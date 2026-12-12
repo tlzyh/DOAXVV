@@ -470,6 +470,7 @@ int main(int argc, char** argv) {
         XMStoreFloat3(&eye3_look, eye);
         // neck and head before physics, so hair is simulated on the turned head.
         // Photo mode is the game's free camera (FUN_1421447c0, DAT_143ce63b4): the character looks at the frame.
+        app.character.tick_blink(dt, app.fps);
         app.character.look_at(eye3_look.x, eye3_look.y, eye3_look.z, app.view.photo);
         app.character.tick_blush(dt, app.fps);
         simulate_physics(app, dt, screenshot.empty() ? -1 : 1);

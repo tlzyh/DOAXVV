@@ -762,6 +762,21 @@ int step_share_x(short delta) {
 
 short advance(short current, int step) { return short(current + step); }
 
+// FUN_142617a00's envelope. close +0x48c = 4, hold +0x490 = 3, and the open ramp
+// uses the same 4: weight = t/4, then 1 through t = 7, then (11 - t)/4.
+float blink_weight(bool active, float t) {
+    if (!active)
+        return 0;
+    constexpr float kClose = 4.f;
+    constexpr float kHold = 3.f;
+    float w = 1.f;
+    if (t < kClose)
+        w = t / kClose;
+    else if (t > kClose + kHold)
+        w = (kClose * 2.f + kHold - t) / kClose;
+    return std::max(0.f, std::min(1.f, w));
+}
+
 }  // namespace
 
 void Character::forward_attached() {
@@ -845,47 +860,152 @@ void Character::look_at(float x, float y, float z, bool aim) {
             }
         }
     }
-    if (!driving)
+    // Pitches are taken before the eyes turn. The eyelid uses atan2(-y, hypot(x, z)) of that
+    // same eye-local direction (FUN_142616e40), not the pitch after the limit polygon.
+    float right_pitch = 0, left_pitch = 0;
+    bool gaze = false;
+    if (driving) {
+        Part* face = part(PartRole::Face);
+        if (face && !face->world.empty()) {
+            int right = face->model->find_node("OPT_Face_r_eye");
+            int left = face->model->find_node("OPT_Face_l_eye");
+            if (right >= 0 && left >= 0) {
+                auto toward = [&](int node, float& lx, float& ly, float& lz) {
+                    const XMFLOAT4X4& m = face->world[size_t(node)];
+                    XMVECTOR world_dir = XMVector3Normalize(XMVectorSet(x - m._41, y - m._42, z - m._43, 0));
+                    eye_local(m, world_dir, lx, ly, lz);
+                };
+                float rx, ry, rz, lx, ly, lz;
+                toward(right, rx, ry, rz);
+                toward(left, lx, ly, lz);
+                // both eyes are behind the target and would look opposite ways: both take the nearer one
+                if (rz < 0 && lz < 0 && rx * lx < 0) {
+                    if (std::fabs(rx) <= std::fabs(lx))
+                        rx = lx, ry = ly, rz = lz;
+                    else
+                        lx = rx, ly = ry, lz = rz;
+                }
+                auto turn = [&](int node, float lx, float ly, float lz, bool side) {
+                    float len = std::sqrt(lx * lx + ly * ly + lz * lz);
+                    // The iris faces the bone's +Z. FUN_142616990's Ry (row2 = (sin, 0, cos)) carries +Z
+                    // onto the target when the angle is atan2(x, z). atan2(z, x) is π/2 for a forward
+                    // look, and the limit polygon then pins every forward look to the same ~27° glance.
+                    float yaw = std::atan2(lx, lz);
+                    float pitch = std::atan2(-ly, len);
+                    float scale = eye_limit(eye_limits_, yaw, pitch, side);
+                    if (scale > 0 && scale < 1) {
+                        yaw *= scale;
+                        pitch *= scale;
+                    }
+                    face->world[size_t(node)] = aim_eye(face->world[size_t(node)], yaw, pitch);
+                };
+                turn(right, rx, ry, rz, true);
+                turn(left, lx, ly, lz, false);
+                right_pitch = std::atan2(-ry, std::sqrt(rx * rx + rz * rz));
+                left_pitch = std::atan2(-ly, std::sqrt(lx * lx + lz * lz));
+                gaze = true;
+            }
+        }
+    }
+    close_eyelids(gaze, right_pitch, left_pitch);
+}
+
+void Character::set_eye_limits(std::vector<float> limits) {
+    eye_limits_ = std::move(limits);
+    // a new character starts where FUN_142617150 leaves the blink: one blink already finished
+    blink_active_ = true;
+    blink_phase_ = 11.f;
+    blink_wait_ = 0;
+    blink_clock_ = 0;
+}
+
+float Character::blink_unit() {
+    // [0, 1), standing in for the game's global random stream (FUN_1400a0540)
+    blink_rng_ ^= blink_rng_ << 13;
+    blink_rng_ ^= blink_rng_ >> 17;
+    blink_rng_ ^= blink_rng_ << 5;
+    return (blink_rng_ >> 8) * (1.0f / 16777216.0f);
+}
+
+void Character::step_blink() {
+    constexpr float kClose = 4.f;
+    constexpr float kHold = 3.f;
+    if (blink_active_) {
+        blink_phase_ += 1.f;
+        // t > close*2 + hold ends it. The next wait is 80 + int(u * 221), so 80..300 inclusive.
+        if (blink_phase_ > kClose * 2.f + kHold) {
+            blink_active_ = false;
+            blink_phase_ = 0;
+            blink_wait_ = float(80 + int(blink_unit() * 221.f));
+        }
+        return;
+    }
+    blink_wait_ -= 1.f;
+    if (blink_wait_ <= 0.f) {
+        blink_active_ = true;
+        blink_phase_ = 0;
+    }
+}
+
+void Character::set_blink(bool on) {
+    blink_on_ = on;
+    if (!on)
+        return;
+    blink_active_ = true;
+    blink_phase_ = 11.f;
+    blink_wait_ = 0;
+    blink_clock_ = 0;
+}
+
+void Character::tick_blink(float dt, float fps) {
+    if (!blink_on_ || !(fps > 0))
+        return;
+    blink_clock_ += dt;
+    const float frame = 1.0f / fps;
+    for (int n = 0; n < 30 && blink_clock_ >= frame; ++n) {
+        blink_clock_ -= frame;
+        step_blink();
+    }
+    if (blink_clock_ >= frame)
+        blink_clock_ = 0;
+}
+
+void Character::close_eyelids(bool aim, float right_pitch, float left_pitch) {
+    if (!blink_on_ || eye_limits_.size() < 20)
         return;
     Part* face = part(PartRole::Face);
     if (!face || face->world.empty())
         return;
-    int right = face->model->find_node("OPT_Face_r_eye");
-    int left = face->model->find_node("OPT_Face_l_eye");
-    if (right < 0 || left < 0)
-        return;
-    auto toward = [&](int node, XMVECTOR& world_dir, float& lx, float& ly, float& lz) {
-        const XMFLOAT4X4& m = face->world[size_t(node)];
-        world_dir = XMVector3Normalize(XMVectorSet(x - m._41, y - m._42, z - m._43, 0));
-        eye_local(m, world_dir, lx, ly, lz);
-    };
-    XMVECTOR unused;
-    float rx, ry, rz, lx, ly, lz;
-    toward(right, unused, rx, ry, rz);
-    toward(left, unused, lx, ly, lz);
-    // both eyes are behind the target and would look opposite ways: both take the nearer one
-    if (rz < 0 && lz < 0 && rx * lx < 0) {
-        if (std::fabs(rx) <= std::fabs(lx))
-            rx = lx, ry = ly, rz = lz;
-        else
-            lx = rx, ly = ry, lz = rz;
-    }
-    auto turn = [&](int node, float lx, float ly, float lz, bool side) {
-        float len = std::sqrt(lx * lx + ly * ly + lz * lz);
-        // The iris faces the bone's +Z. FUN_142616990's Ry (row2 = (sin, 0, cos)) carries +Z
-        // onto the target when the angle is atan2(x, z). atan2(z, x) is π/2 for a forward
-        // look, and the limit polygon then pins every forward look to the same ~27° glance.
-        float yaw = std::atan2(lx, lz);
-        float pitch = std::atan2(-ly, len);
-        float scale = eye_limit(eye_limits_, yaw, pitch, side);
-        if (scale > 0 && scale < 1) {
-            yaw *= scale;
-            pitch *= scale;
+    const float follow = eye_limits_[18];
+    const float limit = eye_limits_[19];
+    const float weight = blink_weight(blink_active_, blink_phase_);
+    auto shut = [&](const char* name, float pitch) {
+        int node = face->model->find_node(name);
+        if (node < 0 || size_t(node) >= face->world.size())
+            return;
+        // The two matrices FUN_1400696b0 compares are still the same pose, so the current
+        // angle is 0. Angle = max(weight * limit, downward pitch * scale), then clamped to limit.
+        float look = aim ? pitch * follow : 0.f;
+        float angle = std::max(limit * weight, look);
+        if (angle > limit)
+            angle = std::max(limit, 0.f);
+        if (!(angle > 0.f))
+            return;
+        face->world[size_t(node)] = store(rot_x(angle) * load(face->world[size_t(node)]));
+        std::vector<int> stack = face->model->nodes[size_t(node)].children;
+        while (!stack.empty()) {
+            int i = stack.back();
+            stack.pop_back();
+            int parent = face->model->nodes[size_t(i)].parent;
+            if (parent < 0 || size_t(i) >= face->world.size() || size_t(i) >= face->local.size())
+                continue;
+            face->world[size_t(i)] = store(load(face->local[size_t(i)]) * load(face->world[size_t(parent)]));
+            for (int c : face->model->nodes[size_t(i)].children)
+                stack.push_back(c);
         }
-        face->world[size_t(node)] = aim_eye(face->world[size_t(node)], yaw, pitch);
     };
-    turn(right, rx, ry, rz, true);
-    turn(left, lx, ly, lz, false);
+    shut("OPT_Face_r_eyelid", right_pitch);
+    shut("OPT_Face_l_eyelid", left_pitch);
 }
 
 void Character::pose(int clip_id, float frame, bool animate, int face_id, float face_frame) {
